@@ -40,6 +40,13 @@
                                 title="Periksa ulang otomatis publikasi ini dengan kriteria terbaru. Kriteria yang sudah dinilai & disimpan tidak berubah.">
                             <i class="ti ti-refresh me-1"></i><span id="revScanUlangLabel">Scan ulang</span>
                         </button>
+                        {{-- jenis publikasi (buku/buklet) menentukan set kriteria; ganti = scan ulang dengan kriteria jenis lain --}}
+                        <button type="button" class="btn btn-link btn-sm p-0 ms-2 text-decoration-none text-purple" id="revGantiJenis" hidden
+                                data-aktif="{{ \App\Models\KriteriaPemeriksaan::punyaKolomJenis() ? '1' : '' }}"
+                                onclick="CheckerReview.scanUlang(this.dataset.jenis)"
+                                title="Jenis publikasi menentukan kriteria yang dipakai. Klik untuk mengganti jenis dan memeriksa ulang otomatis.">
+                            <i class="ti ti-book-2 me-1"></i><span id="revGantiJenisLabel">Buku</span>
+                        </button>
                         {{-- semua kriteria Sesuai kecuali yang Tidak Sesuai (tidak ditimpa), langsung disimpan; catatan tambahan tetap
                              (tanpa Tidak Sesuai & catatan → Tugas Saya: "Sudah sesuai" untuk periode ini) — CheckerReview.semuaSesuai --}}
                         <button type="button" class="btn btn-link btn-sm p-0 ms-2 text-success text-decoration-none" id="revSemuaSesuai" hidden

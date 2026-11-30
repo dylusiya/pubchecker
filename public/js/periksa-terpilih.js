@@ -423,6 +423,7 @@ const PeriksaTerpilih = (() => {
                                 // periode pemeriksaan tujuan (dipakai status Tugas Saya per periode)
                                 periode_bulan: periodeKirim.bulan,
                                 periode_tahun: periodeKirim.tahun,
+                                jenis:   jenisPublikasi(), // buku/buklet: set kriteria (draf menentukan bila ada)
                             }],
                             extracted_b64: await PdfExtract.kemas(extracted), // base64 (+gzip): lihat PdfExtract.kemas
                             sesi_id: sesiId,
@@ -470,6 +471,11 @@ const PeriksaTerpilih = (() => {
         }
     }
 
+    /** Jenis publikasi dari pilihan di bar (partial jenis-publikasi): otomatis | buku | buklet. */
+    function jenisPublikasi() {
+        return document.getElementById('jenisPublikasi')?.value || 'otomatis';
+    }
+
     /** POST draf hasil (semua kriteria "menunggu"); null bila gagal — pemeriksaan tetap jalan seperti biasa. */
     async function buatDraf(pub, pdfUrl, isian, periode) {
         if (!sesiId || !cfg.url.draf) return null;
@@ -482,6 +488,7 @@ const PeriksaTerpilih = (() => {
                     issn: pub.issn || null, rl_date: pub.rl_date || null, sesi_id: sesiId,
                     acuan_bulan: isian ? isian.periode.bulan : null, acuan_tahun: isian ? isian.periode.tahun : null,
                     periode_bulan: periode?.bulan ?? null, periode_tahun: periode?.tahun ?? null,
+                    jenis: jenisPublikasi(),
                 }),
             });
             const data = await res.json().catch(() => ({}));

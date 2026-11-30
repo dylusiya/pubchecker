@@ -74,6 +74,8 @@ class PdfCheckerService
     private ?array $dataApi = null;
     /** Sumber data pembanding cek sama_api: 'Web API BPS' (Import API) atau 'SIPOTRET' (draf upload PJK). */
     private string $sumberApi = 'Web API BPS';
+    /** Jenis publikasi yang diperiksa: menentukan set kriteria (KriteriaPemeriksaan::JENIS). Tidak di-reset per cek. */
+    private string $jenis = KriteriaPemeriksaan::JENIS_BUKU;
     private float  $pageW      = 595.0;
     private float  $pageH      = 842.0;
     private string $page2Text  = '';
@@ -355,7 +357,7 @@ class PdfCheckerService
         yield ['type' => 'parse_done', 'total_pages' => $this->pages, 'method' => $this->method];
 
         // ── Fase 2: Evaluasi kriteria satu per satu ────────
-        $rules = KriteriaPemeriksaan::aktif()->get();
+        $rules = KriteriaPemeriksaan::aktif($this->jenis)->get();
 
         foreach ($rules as $rule) {
             $this->lokasi = [];
@@ -601,7 +603,7 @@ class PdfCheckerService
 
     private function runAllRules(): void
     {
-        $rules = KriteriaPemeriksaan::aktif()->get();
+        $rules = KriteriaPemeriksaan::aktif($this->jenis)->get();
 
         if ($this->method === 'secured_unreadable') {
             foreach ($rules as $rule) {
@@ -703,6 +705,7 @@ class PdfCheckerService
             'running_title'  => $this->evalRunningTitle($param, $gagal, $msgOk, $msgErr),
             'daftar_halaman' => $this->evalDaftarHalaman($param, $text, $gagal, $msgOk, $msgErr),
             'font_bps'       => $this->evalFontBps($param, $gagal, $msgOk, $msgErr),
+            'buklet'         => $this->evalBuklet($param, $gagal, $msgOk, $msgErr),
             'manual'      => ['PERLU DICEK', $msgErr],
             default        => ['TIDAK DIPERIKSA', 'Tipe cek tidak dikenal: ' . $rule->tipe_cek],
         };
@@ -1344,6 +1347,148 @@ class PdfCheckerService
     }
 
     /**
+     * Ketentuan umum publikasi buklet (parameter cek):
+     *   maks_halaman  — jumlah halaman PDF ≤ max (48)
+     *   kelipatan     — jumlah halaman kelipatan n (4), karena dicetak bolak-balik
+     *   katalog_nopub — nomor katalog dan nomor publikasi tercantum
+     *   tanpa_issn    — tidak ada ISSN maupun ISBN
+     *   tanpa_romawi  — tidak ada nomor halaman romawi, hanya arab
+     *   kover         — nomor halaman dihitung dari kover depan (hal. 1) sampai kover belakang (halaman terakhir)
+     *   anatomi       — Katalog, Kata Pengantar, Daftar Isi ada dan berurutan di antara kover depan & belakang
+     *   bebas_paritas — keterangan: awal bagian tidak wajib di halaman ganjil, jadi selalu terpenuhi
+     */
+    private function evalBuklet(array $p, string $gagal, string $ok, string $err): array
+    {
+        $n   = $this->pages ?: count($this->pageTexts);
+        $hal = function (int $i, string $teks) {
+            if (count($this->lokasi) < self::MAX_LOKASI) $this->lokasi[] = ['hal' => $i + 1, 'teks' => mb_substr($teks, 0, 80)];
+        };
+        $this->currentTarget = 'all';
+
+        switch ($p['cek'] ?? '') {
+            case 'maks_halaman':
+                $max = (int) ($p['max'] ?? 48);
+                return $n <= $max ? ['OK', "{$ok} ({$n} halaman)"] : [$gagal, "{$err} ({$n} halaman, maks. {$max})"];
+
+            case 'kelipatan':
+                $k = max(1, (int) ($p['n'] ?? 4));
+                if ($n % $k === 0) return ['OK', "{$ok} ({$n} halaman)"];
+                $kurang = $k - $n % $k;
+                return [$gagal, "{$err} ({$n} halaman; kelipatan {$k} terdekat " . ($n + $kurang) . ' halaman)'];
+
+            case 'katalog_nopub':
+                $teks   = $this->targetText('all');
+                $kurang = [];
+                foreach (['katalog', 'nomor_publikasi'] as $isian) {
+                    if (preg_match(self::ISIAN_API[$isian]['pola'], $teks, $m, PREG_OFFSET_CAPTURE)) {
+                        $this->addLokasi($m[0][1], $m[0][0]);
+                    } else {
+                        $kurang[] = self::ISIAN_API[$isian]['label'];
+                    }
+                }
+                return $kurang ? [$gagal, $err . ' (tidak ditemukan: ' . implode(', ', $kurang) . ')'] : ['OK', $ok];
+
+            case 'tanpa_issn':
+                $teks = $this->targetText('all');
+                if (!preg_match_all('/\b(?:[pe]-)?(?:ISSN|ISBN)\b/u', $teks, $m, PREG_OFFSET_CAPTURE)) return ['OK', $ok];
+                foreach ($m[0] as [$hit, $offset]) {
+                    // potongan sebaris supaya nomornya ikut terlihat di panel tinjauan
+                    $this->addLokasi($offset, substr($teks, $offset, 40));
+                }
+                return [$gagal, $err . ' (' . count($m[0]) . ' temuan)'];
+
+            case 'tanpa_romawi':
+                if (!$this->tepi) return ['TIDAK DIPERIKSA', 'Data nomor halaman tidak tersedia (periksa ulang dengan halaman yang sudah dimuat ulang)'];
+                $romawi = $this->halamanRomawi();
+                if (!$romawi) {
+                    return array_filter($this->nomorHalaman())
+                        ? ['OK', $ok]
+                        : ['PERLU DICEK', 'Nomor halaman tidak terbaca (mungkin berupa gambar), cek manual'];
+                }
+                $temuan = [];
+                foreach ($romawi as $i => $teks) {
+                    $temuan[] = 'hal. PDF ' . ($i + 1) . " bernomor {$teks}";
+                    $hal($i, $teks);
+                }
+                return [$gagal, "{$err}: " . $this->rinci($temuan)];
+
+            case 'kover':
+                if (!$this->tepi) return ['TIDAK DIPERIKSA', 'Data nomor halaman tidak tersedia (periksa ulang dengan halaman yang sudah dimuat ulang)'];
+                $selisih = $this->selisihHalaman('arab');
+                if ($selisih === null) return ['PERLU DICEK', 'Nomor halaman arab tidak cukup terbaca, cek manual'];
+                if ($selisih === 0) return ['OK', "{$ok} (kover depan = hal. 1, kover belakang = hal. {$n})"];
+                $arab = array_filter($this->nomorHalaman(), fn($x) => $x && $x['jenis'] === 'arab');
+                if ($arab) {
+                    $i = array_key_first($arab);
+                    $hal($i, $arab[$i]['teks']);
+                }
+                $sebab = $selisih > 0
+                    ? 'hal. 1 jatuh di halaman PDF ' . ($selisih + 1) . ', bukan di kover depan'
+                    : 'nomor halaman tercetak ' . (-$selisih) . ' lebih besar dari urutan halaman PDF';
+                return [$gagal, "{$err}: {$sebab}"];
+
+            case 'anatomi':
+                if ($n < 4) return [$gagal, "{$err} (hanya {$n} halaman)"];
+                $bagian = ['katalog' => 'Halaman Katalog', 'kata_pengantar' => 'Kata Pengantar', 'daftar_isi' => 'Daftar Isi'];
+                $posisi = [];
+                $kurang = [];
+                foreach ($bagian as $nama => $label) {
+                    $r = $this->halamanKhusus($nama);
+                    if ($r === null) { $kurang[] = $label; continue; }
+                    $posisi[$nama] = $r[0];
+                    $hal($r[0], $label);
+                }
+                $urut = array_values($posisi);
+                $baku = $urut;
+                sort($baku);
+                $catatan = [];
+                if ($urut !== $baku) {
+                    asort($posisi);
+                    $catatan[] = 'urutan di PDF ' . implode(' → ', array_map(fn($k) => $bagian[$k], array_keys($posisi)));
+                }
+                if ($kurang) $catatan[] = 'tidak dikenali: ' . implode(', ', $kurang);
+                if (!$catatan) return ['OK', "{$ok} (ketentuan tiap bagian mengikuti buku)"];
+                // halaman yang tidak dikenali bisa berupa gambar → petugas yang memastikan
+                return [$urut !== $baku ? $gagal : 'PERLU DICEK', "{$err} (" . implode('; ', $catatan) . ')'];
+
+            case 'bebas_paritas':
+                return ['OK', $ok];
+        }
+        return ['TIDAK DIPERIKSA', 'Parameter cek buklet tidak dikenal: ' . ($p['cek'] ?? '')];
+    }
+
+    /**
+     * Halaman bernomor romawi (indeks 0-based → teks nomor). Selain yang dikenali nomorHalaman(), romawi di garis dasar
+     * nomor halaman arab juga dihitung: buklet yang hanya punya 1–2 halaman romawi tidak membentuk garis dasarnya sendiri.
+     */
+    private function halamanRomawi(): array
+    {
+        $nh = $this->nomorHalaman();
+        $hasil = [];
+        foreach ($nh as $i => $x) {
+            if ($x && $x['jenis'] === 'romawi') $hasil[$i] = $x['teks'];
+        }
+        $dasar = [];
+        foreach ($nh as $x) {
+            if ($x && $x['jenis'] === 'arab') $dasar[(int) round($x['y'] / 4)] = true;
+        }
+        foreach ($this->tepi as $i => $pg) {
+            if (!$dasar || !$pg || isset($hasil[$i]) || ($nh[$i] ?? null)) continue;
+            foreach ($pg['it'] as $it) {
+                $b = (int) round($it['y'] / 4);
+                if (!(isset($dasar[$b]) || isset($dasar[$b - 1]) || isset($dasar[$b + 1]))) continue;
+                // huruf besar tunggal (I, V, X) terlalu mudah tertukar dengan teks biasa
+                if (preg_match('/^(?:[ivxlcdm]{2,7}|[IVXLCDM]{2,7}|[ivx])$/', $it['t']) && $this->romawiKeAngka(strtolower($it['t'])) > 0) {
+                    $hasil[$i] = $it['t'];
+                    break;
+                }
+            }
+        }
+        ksort($hasil);
+        return $hasil;
+    }
+
+    /**
      * running_title (cek: arab | romawi | ganjil | genap):
      *   arab   — halaman bernomor arab (isi s.d. penutup) memakai running title;
      *   romawi — halaman bernomor romawi tidak memakai running title;
@@ -1772,6 +1917,12 @@ class PdfCheckerService
         if ($kecil) $temuan[] = 'belum kapital semua: "' . mb_strimwidth(implode(' ', $kecil), 0, 50, '…') . '"';
         $contoh = mb_strimwidth($teks, 0, 50, '…');
         return $temuan ? [$gagal, "{$err} di {$label}: " . implode('; ', $temuan)] : ['OK', "{$ok} (\"{$contoh}\")"];
+    }
+
+    /** Jenis publikasi (buku/buklet) untuk pemeriksaan berikutnya; nilai tak dikenal → buku. */
+    public function setJenis(?string $jenis): void
+    {
+        $this->jenis = KriteriaPemeriksaan::normalJenis($jenis);
     }
 
     /** Tanggal rilis publikasi (Y-m-d) dari API BPS — dipakai cek bulan penandatanganan. */
@@ -2243,6 +2394,7 @@ class PdfCheckerService
             'total_pages'       => $this->pages,
             'extraction_method' => $this->method,
             'error'             => $this->errorMsg,
+            'jenis'             => $this->jenis,
             'summary' => [
                 'ok'              => $ok,
                 'perlu_dicek'     => $warn,

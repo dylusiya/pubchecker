@@ -142,6 +142,8 @@ class BpsImportController extends Controller
             'publications.*.periode_tahun' => 'nullable|integer|between:2000,2100',
             // draf yang dibuat lebih dulu (POST draf, ditinjau sambil diproses): hasil cek mengisi draf ini
             'publications.*.hasil_id' => 'nullable|integer|exists:hasil_pemeriksaan,id',
+            // jenis publikasi: buku / buklet / otomatis (dari judul) — menentukan set kriteria
+            'publications.*.jenis'    => 'nullable|in:otomatis,buku,buklet',
             'domain'                => 'nullable|string|max:10', // domain bersama (halaman detail)
             // teks hasil ekstraksi di browser (js/pdf-extract.js), JSON — hanya untuk satu publikasi
             'extracted'             => 'nullable|string',
@@ -178,6 +180,12 @@ class BpsImportController extends Controller
                 $pubId    = $pub['pub_id'] ?? null;
                 $filename = $this->sanitizeFilename($title) . '.pdf';
                 $tmpPath  = null;
+                $draf = !empty($pub['hasil_id'])
+                    ? HasilPemeriksaan::where('sesi_id', $sesi->id)->find($pub['hasil_id'])
+                    : null;
+                // draf dibuat dengan jenis tertentu: kriterianya harus sama dengan draf
+                $jenis = $draf && HasilPemeriksaan::punyaKolomJenis() ? $draf->jenis() : KriteriaPemeriksaan::jenisDari($pub['jenis'] ?? null, $title);
+                $this->checker->setJenis($jenis);
 
                 try {
                     // tanggal rilis dari API BPS: cek bulan penandatanganan kata pengantar/sambutan
@@ -205,10 +213,7 @@ class BpsImportController extends Controller
                     }
                 }
 
-                $draf = !empty($pub['hasil_id'])
-                    ? HasilPemeriksaan::where('sesi_id', $sesi->id)->find($pub['hasil_id'])
-                    : null;
-                $isi = [
+                $isi = HasilPemeriksaan::isianJenis($jenis) + [
                     'sesi_id'             => $sesi->id,
                     'nama_file'           => $filename,
                     'ukuran_file'         => $result['ukuran_file'] ?? 0,
@@ -323,9 +328,11 @@ class BpsImportController extends Controller
             'periode_bulan' => 'nullable|integer|between:1,12',
             'periode_tahun' => 'nullable|integer|between:2000,2100',
             'sesi_id'       => 'required|integer|exists:sesi_pemeriksaan,id',
+            'jenis'         => 'nullable|in:otomatis,buku,buklet',
         ]);
 
         $pubId = $request->input('pub_id');
+        $jenis = KriteriaPemeriksaan::jenisDari($request->input('jenis'), $request->input('title'));
         if ($pubId && ($t = \App\Models\PenugasanPemeriksaan::untuk([$pubId])[$pubId] ?? null)
             && !\App\Models\PenugasanPemeriksaan::boleh($request->user(), $pubId, $t)) {
             return response()->json(['error' => $t->pesanTolak()], 403);
@@ -337,7 +344,7 @@ class BpsImportController extends Controller
         $acuan    = $request->filled('acuan_bulan') && $request->filled('acuan_tahun');
         $periode  = $request->filled('periode_bulan') && $request->filled('periode_tahun');
 
-        $checks = KriteriaPemeriksaan::aktif()->get()->map(fn($k) => [
+        $checks = KriteriaPemeriksaan::aktif($jenis)->get()->map(fn($k) => [
             'id'        => $k->kode,
             'kategori'  => $k->kategori,
             'deskripsi' => $k->deskripsi,
@@ -348,8 +355,8 @@ class BpsImportController extends Controller
             'lokasi'    => [],
         ])->all();
 
-        $hasil = DB::transaction(function () use ($request, $sesi, $filename, $acuan, $periode, $pubId, $checks) {
-            $hasil = HasilPemeriksaan::create([
+        $hasil = DB::transaction(function () use ($request, $sesi, $filename, $acuan, $periode, $pubId, $checks, $jenis) {
+            $hasil = HasilPemeriksaan::create(HasilPemeriksaan::isianJenis($jenis) + [
                 'sesi_id'           => $sesi->id,
                 'nama_file'         => $filename,
                 'ukuran_file'       => 0,
@@ -397,6 +404,7 @@ class BpsImportController extends Controller
                 'summary'           => ['ok' => 0, 'perlu_dicek' => 0, 'tidak_ada' => 0, 'tidak_diperiksa' => 0, 'status_akhir' => 'perlu_dicek'],
                 'checks'            => $checks,
                 'hasil_id'          => $hasil->id,
+                'jenis'             => $jenis,
                 'menunggu'          => true,
             ],
         ]);
@@ -410,8 +418,15 @@ class BpsImportController extends Controller
     public function scanUlang(Request $request, HasilPemeriksaan $hasil): JsonResponse
     {
         set_time_limit(300);
-        $request->validate(['extracted' => 'nullable|string', 'extracted_b64' => 'nullable|string']);
+        $request->validate([
+            'extracted' => 'nullable|string', 'extracted_b64' => 'nullable|string',
+            // ganti jenis publikasi (buku ↔ buklet): kriteria jenis lama dibuang, diganti kriteria jenis baru
+            'jenis' => 'nullable|in:buku,buklet',
+        ]);
         $extracted = PdfCheckerService::extractedDari($request);
+        $jenisLama = $hasil->jenis();
+        $jenis     = HasilPemeriksaan::punyaKolomJenis() && $request->filled('jenis') ? $request->input('jenis') : $jenisLama;
+        $this->checker->setJenis($jenis);
 
         $this->checker->setTanggalRilis($hasil->pub_tanggal_rilis?->format('Y-m-d'));
         if ($hasil->sipotret_tr_id ?? null) {
@@ -458,8 +473,12 @@ class BpsImportController extends Controller
                 . 'scan ulang perlu membaca PDF di browser, coba lagi setelah PDF di panel termuat.'], 422);
         }
 
-        DB::transaction(function () use ($hasil, $result, $extracted) {
-            $hasil->update(array_filter([
+        DB::transaction(function () use ($hasil, $result, $extracted, $jenis, $jenisLama) {
+            if ($jenis !== $jenisLama) {
+                // kriteria jenis lama tidak berlaku lagi (termasuk penilaian petugas atasnya); catatan tambahan tetap
+                $hasil->detail()->whereNotIn('kriteria_id', array_column($result['checks'], 'id'))->delete();
+            }
+            $hasil->update(HasilPemeriksaan::isianJenis($jenis) + array_filter([
                 'ukuran_file'      => $result['ukuran_file'] ?: null,
                 'total_halaman'    => $result['total_pages'] ?: null,
                 'metode_ekstraksi' => $result['extraction_method'] ?? null,

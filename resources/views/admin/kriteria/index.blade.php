@@ -33,10 +33,18 @@
                                class="form-control border-start-0 ps-0"
                                placeholder="Cari kode, kategori, deskripsi...">
                     </div>
+                    @if($punyaJenis)
+                    <select name="jenis" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()">
+                        <option value="">Semua jenis publikasi</option>
+                        @foreach(\App\Models\KriteriaPemeriksaan::JENIS as $val => $label)
+                        <option value="{{ $val }}" @selected($jenis === $val)>{{ $label }}</option>
+                        @endforeach
+                    </select>
+                    @endif
                     <button class="btn btn-primary btn-sm" type="submit">
                         <i class="ti ti-filter me-1"></i> Cari
                     </button>
-                    @if($q)
+                    @if($q || $jenis)
                     <a href="{{ route('admin.kriteria.index') }}" class="btn btn-light btn-sm border">
                         <i class="ti ti-x me-1"></i> Reset
                     </a>
@@ -69,6 +77,9 @@
                                 <td class="text-center text-muted ps-3">{{ $item->urutan }}</td>
                                 <td>
                                     <code class="text-primary">{{ $item->kode }}</code>
+                                    @if(($item->jenis ?? 'buku') === 'buklet')
+                                    <span class="badge bg-purple-lt d-block mt-1">Buklet</span>
+                                    @endif
                                 </td>
                                 <td class="text-muted small">{{ $item->kategori }}</td>
                                 <td style="max-width:320px; white-space:normal;" title="{{ $item->deskripsi }}">

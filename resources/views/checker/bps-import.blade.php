@@ -128,6 +128,7 @@ BPS_DOMAIN=6300</pre>
                                 </button>
                             </div>
                         @endif
+                        @include('checker.partials.jenis-publikasi')
                         <button type="button" class="btn btn-sm btn-primary" id="btnCheckSel" onclick="startCheck()" disabled>
                             <i class="ti ti-rosette-discount-check"></i> <span id="btnCheckSelLabel">Periksa</span>
                         </button>
@@ -423,6 +424,7 @@ async function startCheck() {
                         catalog: pub.catalog || null, // cadangan cek sama_api bila detail Web API gagal diambil server
                         pub_no:  pub.pub_no || null,
                         rl_date: pub.rl_date || null,
+                        jenis:   document.getElementById('jenisPublikasi')?.value || 'otomatis', // buku/buklet: set kriteria
                     }],
                     extracted_b64: await PdfExtract.kemas(extracted), // base64 (+gzip): lihat PdfExtract.kemas
                     sesi_id: sesiId,

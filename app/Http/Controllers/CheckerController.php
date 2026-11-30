@@ -55,6 +55,8 @@ class CheckerController extends Controller
                 'extracted_b64' => 'nullable|string', // base64 dari PdfExtract.kemas
                 // draf upload PJK di SIPOTRET (transaksi.tr_id) — halaman Draf SIPOTRET
                 'sipotret_tr_id' => 'nullable|integer|min:1',
+                // jenis publikasi: buku / buklet / otomatis (dari nama file)
+                'jenis'   => 'nullable|in:otomatis,buku,buklet',
             ]);
         } catch (\Throwable $e) {
             return response()->json([
@@ -93,6 +95,8 @@ class CheckerController extends Controller
         try {
             foreach ($request->file('files') as $file) {
                 try {
+                    $jenis = KriteriaPemeriksaan::jenisDari($request->input('jenis'), $file->getClientOriginalName());
+                    $this->checker->setJenis($jenis);
                     $extracted = PdfCheckerService::extractedDari($request);
                     $result    = is_array($extracted)
                         ? $this->checker->checkFromText($extracted, $file->getClientOriginalName(), $file->getSize())
@@ -101,7 +105,7 @@ class CheckerController extends Controller
                     $hasil  = $this->saveResult($sesi->id, $result, [
                         'pdf_path'  => $file->store('pdf-hasil', HasilPemeriksaan::DISK) ?: null,
                         'ocr_lines' => is_array($extracted) ? PdfCheckerService::ocrLinesFrom($extracted) : null,
-                    ] + $draf);
+                    ] + HasilPemeriksaan::isianJenis($jenis) + $draf);
                     $result['hasil_id'] = $hasil->id;
                     $results[] = $result;
                 } catch (\Throwable $e) {
@@ -170,6 +174,7 @@ class CheckerController extends Controller
     {
         $pdfUrl = $request->query('pdf_url');
         $title  = $request->query('title', 'Publikasi');
+        $this->checker->setJenis(KriteriaPemeriksaan::jenisDari($request->query('jenis'), $title));
 
         return response()->stream(
             function () use ($pdfUrl, $title) {
@@ -420,6 +425,7 @@ class CheckerController extends Controller
             // data publikasi (ISSN, revisi terakhir, dll.) diambil CheckerReview dari API BPS lewat pub_id
             'pubId'     => $hasil->pub_id_api,
             'pubDomain' => $hasil->pub_domain,
+            'jenis'     => $hasil->jenis(), // buku/buklet: set kriteria (panel tinjauan: ganti jenis)
             // draf upload PJK di SIPOTRET → tombol "Kirim ke SIPOTRET" di panel tinjauan
             'sipotretTr' => $hasil->sipotret_tr_id ?? null,
             // catatan SIPOTRET periode acuan (tersimpan di hasil) → isian awal kriteria yang belum ditinjau;

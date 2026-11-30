@@ -60,7 +60,8 @@
 
                     <div class="d-flex flex-wrap gap-2 mb-4" id="fileChips"></div>
 
-                    <div class="d-flex gap-2 align-items-center">
+                    <div class="d-flex gap-2 align-items-center flex-wrap">
+                        @include('checker.partials.jenis-publikasi')
                         <button class="btn btn-primary" id="btnCheck" onclick="startCheck()">
                             <i class="ti ti-player-play me-1"></i> Periksa Semua PDF
                         </button>
@@ -341,6 +342,7 @@ async function startCheck() {
             fd.append('files[]', file);
             if (sesiId) fd.append('sesi_id', sesiId);
             if (file._sipotretTr) fd.append('sipotret_tr_id', file._sipotretTr);
+            fd.append('jenis', document.getElementById('jenisPublikasi')?.value || 'otomatis'); // buku/buklet: set kriteria
             if (extracted) fd.append('extracted_b64', await PdfExtract.kemas(extracted)); // base64 (+gzip): lihat PdfExtract.kemas
             fd.append('_token', CSRF);
             const res  = await fetch('{{ route("checker.check") }}', { method: 'POST', body: fd, headers: { 'Accept': 'application/json' } });

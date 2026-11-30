@@ -76,6 +76,9 @@
             <i class="ti ti-copy"></i> <span id="btnSalinSelLabel">Salin bulan lalu</span>
         </button>
     @endcan
+    @can('periksa')
+        @include('checker.partials.jenis-publikasi')
+    @endcan
     <button type="button" class="btn btn-sm btn-primary" id="btnCheckSel" onclick="startCheck()" disabled @cannot('periksa') hidden @endcannot>
         <i class="ti ti-rosette-discount-check"></i> <span id="btnCheckSelLabel">Periksa</span>
     </button>

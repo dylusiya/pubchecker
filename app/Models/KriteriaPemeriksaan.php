@@ -12,8 +12,13 @@ class KriteriaPemeriksaan extends Model
         'kode', 'kategori', 'deskripsi',
         'tipe_cek', 'parameter', 'target',
         'status_gagal', 'pesan_ok', 'pesan_gagal',
-        'aktif', 'urutan',
+        'aktif', 'urutan', 'jenis',
     ];
+
+    /** Jenis publikasi: tiap kriteria hanya dipakai untuk satu jenis. */
+    public const JENIS_BUKU   = 'buku';
+    public const JENIS_BUKLET = 'buklet';
+    public const JENIS = [self::JENIS_BUKU => 'Buku', self::JENIS_BUKLET => 'Buklet'];
 
     protected $casts = [
         'parameter' => 'array',
@@ -21,9 +26,38 @@ class KriteriaPemeriksaan extends Model
     ];
 
     // ── Scopes ────────────────────────────────────────────────
-    public function scopeAktif($q)
+    /** Kriteria aktif untuk satu jenis publikasi (bawaan buku). */
+    public function scopeAktif($q, ?string $jenis = self::JENIS_BUKU)
     {
-        return $q->where('aktif', true)->orderBy('urutan');
+        $q->where('aktif', true)->orderBy('urutan');
+        if (static::punyaKolomJenis()) {
+            $q->where('jenis', static::normalJenis($jenis));
+        } elseif (static::normalJenis($jenis) === self::JENIS_BUKLET) {
+            $q->whereRaw('1 = 0'); // migrasi kriteria buklet belum dijalankan
+        }
+        return $q;
+    }
+
+    /** Kolom jenis sudah ada (migrasi 2026_11_30_090000 sudah dijalankan). */
+    public static function punyaKolomJenis(): bool
+    {
+        static $ada = null;
+        return $ada ??= \Illuminate\Support\Facades\Schema::hasColumn('kriteria_pemeriksaan', 'jenis');
+    }
+
+    public static function normalJenis(?string $jenis): string
+    {
+        return isset(self::JENIS[$jenis ?? '']) ? $jenis : self::JENIS_BUKU;
+    }
+
+    /**
+     * Jenis publikasi yang dipilih petugas; 'otomatis'/kosong → ditebak dari judul / nama file
+     * (memuat kata "buklet"/"booklet" → buklet, selain itu buku).
+     */
+    public static function jenisDari(?string $pilihan, ?string $judul): string
+    {
+        if (isset(self::JENIS[$pilihan ?? ''])) return $pilihan;
+        return preg_match('/(?<!\p{L})b(?:u|oo)klet(?!\p{L})/iu', (string) $judul) ? self::JENIS_BUKLET : self::JENIS_BUKU;
     }
 
     // ── Helpers ───────────────────────────────────────────────
@@ -54,6 +88,7 @@ class KriteriaPemeriksaan extends Model
             'running_title'  => 'Running Title (ada di halaman arab, tidak di romawi, ganjil = judul bab, genap = judul buku)',
             'daftar_halaman' => 'Daftar ↔ Halaman (entri daftar isi/tabel/gambar ada di halaman yang disebut, judul sama)',
             'font_bps'       => 'Huruf Nama BPS (nama BPS penerbit Arial Bold Italic UPPERCASE)',
+            'buklet'         => 'Ketentuan Buklet (jumlah halaman, nomor katalog, tanpa ISSN/romawi, kover, anatomi)',
             'manual'       => 'Manual (selalu PERLU DICEK, dicek manusia)',
         ];
     }

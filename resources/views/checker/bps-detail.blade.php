@@ -143,6 +143,7 @@
                                     <i class="ti ti-external-link me-1"></i> Buka di Tab Baru
                                 </a>
                                 @can('periksa')
+                                @include('checker.partials.jenis-publikasi')
                                 <button class="btn btn-outline-danger" onclick="checkQuality()" id="btnCheckQuality">
                                     <i class="ti ti-rosette-discount-check me-1"></i> Periksa Kualitas PDF
                                 </button>
@@ -759,6 +760,7 @@ async function jalankanPeriksa({ lanjut, periode = null, acuan = null }) {
                     acuan_tahun: isianAcuan ? acuan.tahun : null,
                     periode_bulan: periode ? periode.bulan : null,
                     periode_tahun: periode ? periode.tahun : null,
+                    jenis: document.getElementById('jenisPublikasi')?.value || 'otomatis', // buku/buklet: set kriteria
                 }],
                 domain: publicationData.domain,
                 extracted_b64: await PdfExtract.kemas(extracted), // base64 (+gzip): lihat PdfExtract.kemas

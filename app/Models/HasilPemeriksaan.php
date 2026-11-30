@@ -46,7 +46,28 @@ class HasilPemeriksaan extends Model
         'periode_tahun',
         // versi draf upload PJK di SIPOTRET (transaksi.tr_id) yang diperiksa
         'sipotret_tr_id',
+        // jenis publikasi (buku/buklet) = set kriteria yang dipakai
+        'jenis_publikasi',
     ];
+
+    /** Kolom jenis_publikasi sudah ada (migrasi 2026_11_30_090000 sudah dijalankan). */
+    public static function punyaKolomJenis(): bool
+    {
+        static $ada = null;
+        return $ada ??= \Illuminate\Support\Facades\Schema::hasColumn('hasil_pemeriksaan', 'jenis_publikasi');
+    }
+
+    /** Isian kolom jenis_publikasi untuk create/update; kosong bila kolomnya belum ada. */
+    public static function isianJenis(string $jenis): array
+    {
+        return static::punyaKolomJenis() ? ['jenis_publikasi' => $jenis] : [];
+    }
+
+    /** Jenis publikasi hasil ini (buku bila kolom belum ada / kosong). */
+    public function jenis(): string
+    {
+        return \App\Models\KriteriaPemeriksaan::normalJenis($this->jenis_publikasi ?? null);
+    }
 
     /** Kolom sipotret_tr_id sudah ada (migrasi 2026_11_19_090000 sudah dijalankan). */
     public static function punyaKolomDraf(): bool

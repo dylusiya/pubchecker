@@ -567,6 +567,15 @@ const CheckerReview = (() => {
             // scan ulang: hasil tersimpan & cek otomatis awalnya sudah selesai (draf yang masih diproses menunggu dulu)
             const scan = document.getElementById('revScanUlang');
             if (scan) scan.hidden = !(entry.hasilId && catUrl('scanUrl')) || !!entry.menunggu;
+            // ganti jenis publikasi (buku ↔ buklet) = scan ulang dengan set kriteria jenis lain
+            const ganti = document.getElementById('revGantiJenis');
+            if (ganti) {
+                ganti.hidden = !scan || scan.hidden || !ganti.dataset.aktif;
+                const lain = jenisEntry(entry) === 'buklet' ? 'buku' : 'buklet';
+                ganti.dataset.jenis = lain;
+                const lbl = document.getElementById('revGantiJenisLabel');
+                if (lbl) lbl.textContent = `${NAMA_JENIS[jenisEntry(entry)]} · ganti ke ${NAMA_JENIS[lain]}`;
+            }
             const semua = document.getElementById('revSemuaSesuai');
             if (semua) semua.hidden = !entry.hasilId;
             renderProsesSemua(); // progres "Tandai semua sesuai" publikasi ini (bila masih berjalan)
@@ -642,11 +651,23 @@ const CheckerReview = (() => {
      * hasil yang datang belakangan (gabungHasil): penilaian & pilihan petugas tidak berubah.
      */
     let sedangScan = false;
-    async function scanUlang() {
+    const NAMA_JENIS = { buku: 'Buku', buklet: 'Buklet' };
+    /** Jenis publikasi entry: dari hasil (jenis) atau dikenali dari kode kriterianya (BKL-xx = buklet). */
+    function jenisEntry(entry) {
+        if (entry?.jenis === 'buku' || entry?.jenis === 'buklet') return entry.jenis;
+        return (entry?.checks || []).some(c => String(c.id).startsWith('BKL-')) ? 'buklet' : 'buku';
+    }
+    /** jenisBaru (opsional): 'buku' | 'buklet' → kriteria diganti set jenis itu. */
+    async function scanUlang(jenisBaru) {
         const entry = entries[fileIndex];
         const url = catUrl('scanUrl');
         if (!entry?.hasilId || !url || sedangScan) return;
-        if (!(await Dialog.confirm('Kriteria yang sudah dinilai & disimpan tidak berubah; yang belum dinilai mendapat hasil cek otomatis baru.',
+        const ganti = (jenisBaru === 'buku' || jenisBaru === 'buklet') && jenisBaru !== jenisEntry(entry) ? jenisBaru : null;
+        if (ganti) {
+            if (!(await Dialog.confirm(`Kriteria ${NAMA_JENIS[jenisEntry(entry)]} diganti dengan kriteria ${NAMA_JENIS[ganti]} lalu diperiksa ulang otomatis. `
+                + `Penilaian petugas atas kriteria ${NAMA_JENIS[jenisEntry(entry)]} ikut terhapus; catatan tambahan tetap.`,
+                { title: `Ganti jenis publikasi ke ${NAMA_JENIS[ganti]}?`, okText: 'Ganti & scan ulang', danger: true }))) return;
+        } else if (!(await Dialog.confirm('Kriteria yang sudah dinilai & disimpan tidak berubah; yang belum dinilai mendapat hasil cek otomatis baru.',
             { title: 'Periksa ulang otomatis dengan kriteria terbaru?', okText: 'Scan ulang' }))) return;
         const btn = document.getElementById('revScanUlang');
         const judulAsli = btn?.title || '';
@@ -688,7 +709,7 @@ const CheckerReview = (() => {
             const res = await fetch(url.replace('__ID__', entry.hasilId), {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': csrfToken },
-                body: JSON.stringify(extracted ? { extracted_b64: await PdfExtract.kemas(extracted) } : {}),
+                body: JSON.stringify(Object.assign(extracted ? { extracted_b64: await PdfExtract.kemas(extracted) } : {}, ganti ? { jenis: ganti } : {})),
             });
             const json = await res.json().catch(() => { throw new Error(res.status === 403 ? 'Ditolak server (403)' : 'Server membalas ' + res.status); });
             if (!res.ok || json.error) {
@@ -696,7 +717,15 @@ const CheckerReview = (() => {
                     + (alasanBrowser ? ` (pembacaan di browser gagal: ${alasanBrowser})` : ''));
             }
             const sebelum = new Map(entry.checks.map(c => [c.id, c.autoStatus]));
+            if (ganti) {
+                // kriteria jenis lama sudah dihapus di server
+                const ids = new Set((json.result.checks || []).map(c => c.id));
+                entry.checks = entry.checks.filter(c => ids.has(c.id));
+                entry.jenis = ganti;
+                groupIndex = 0;
+            }
             gabungHasil(entry, json.result);
+            if (ganti) { loadFile(0); pesanSimpan('alert-success', `Jenis publikasi diganti ke ${NAMA_JENIS[ganti]}: ${entry.checks.length} kriteria diperiksa ulang otomatis.`); return; }
             const berubah = entry.checks.filter(c => !c.reviewed && sebelum.get(c.id) !== c.autoStatus).length;
             renderGroupTetap();
             pesanSimpan('alert-success', `Scan ulang selesai: hasil cek otomatis ${berubah} kriteria yang belum dinilai berubah. Penilaian yang sudah disimpan tidak diubah.`);

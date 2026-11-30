@@ -52,6 +52,17 @@
                                    placeholder="Kover – Nomor Katalog" maxlength="100" required>
                             <div class="invalid-feedback">{{ $errors->first('kategori') }}</div>
                         </div>
+                        @if(\App\Models\KriteriaPemeriksaan::punyaKolomJenis())
+                        <div class="col-md-3">
+                            <label class="form-label fw-semibold small">Jenis Publikasi</label>
+                            <select name="jenis" class="form-select form-select-sm">
+                                @foreach(\App\Models\KriteriaPemeriksaan::JENIS as $val => $label)
+                                <option value="{{ $val }}" @selected(old('jenis', $kriteria->jenis ?? 'buku') === $val)>{{ $label }}</option>
+                                @endforeach
+                            </select>
+                            <small class="text-muted">Kriteria hanya dipakai untuk jenis ini</small>
+                        </div>
+                        @endif
                         <div class="col-md-4">
                             <label class="form-label fw-semibold small">Urutan</label>
                             <input type="number" name="urutan" class="form-control form-control-sm"
@@ -352,6 +363,35 @@
                             </div>
                         </div>
 
+                        {{-- BUKLET --}}
+                        <div id="panel_buklet" class="param-panel border rounded p-3 bg-light" style="display:none;">
+                            <div class="row g-2 align-items-end">
+                                <div class="col-md-5">
+                                    <label class="form-label small mb-1">Ketentuan</label>
+                                    <select name="param_cek_buklet" class="form-select form-select-sm">
+                                        @foreach([
+                                            'maks_halaman'  => 'Jumlah halaman maksimal',
+                                            'kelipatan'     => 'Jumlah halaman kelipatan',
+                                            'katalog_nopub' => 'Ada nomor katalog & nomor publikasi',
+                                            'tanpa_issn'    => 'Tanpa ISBN/ISSN',
+                                            'tanpa_romawi'  => 'Tanpa nomor halaman romawi',
+                                            'kover'         => 'Halaman 1 = kover depan, terakhir = kover belakang',
+                                            'anatomi'       => 'Anatomi (Katalog → Kata Pengantar → Daftar Isi)',
+                                            'bebas_paritas' => 'Keterangan: tidak wajib halaman ganjil (selalu OK)',
+                                        ] as $val => $label)
+                                        <option value="{{ $val }}" @selected(old('param_cek_buklet', $kriteria->parameter['cek'] ?? 'maks_halaman') === $val)>{{ $label }}</option>
+                                        @endforeach
+                                    </select>
+                                </div>
+                                <div class="col-md-2">
+                                    <label class="form-label small mb-1">Angka</label>
+                                    <input type="number" name="param_angka_buklet" class="form-control form-control-sm" min="1"
+                                           value="{{ old('param_angka_buklet', $kriteria->parameter['max'] ?? $kriteria->parameter['n'] ?? '') }}">
+                                </div>
+                                <div class="col-md-5"><small class="text-muted">Angka hanya untuk "maksimal" (bawaan 48) dan "kelipatan" (bawaan 4). Nomor halaman dibaca dari footer/header PDF.</small></div>
+                            </div>
+                        </div>
+
                         {{-- CONTAINS / NOT_CONTAINS --}}
                         <div id="panel_contains" class="param-panel border rounded p-3 bg-light" style="display:none;">
                             <p class="small fw-semibold mb-2"><i class="ti ti-text-scan-2 me-1 text-primary"></i>Parameter Contains</p>
@@ -586,6 +626,7 @@ function showParamPanel() {
         running_title:  'panel_running_title',
         daftar_halaman: 'panel_daftar_halaman',
         font_bps:       'panel_font_bps',
+        buklet:         'panel_buklet',
     };
     const target = map[tipe];
     if (target) {

@@ -31,13 +31,17 @@ class KriteriaController extends Controller
         $this->checkAdmin();
 
         $q = $request->input('q');
+        $punyaJenis = KriteriaPemeriksaan::punyaKolomJenis();
+        $jenis = $punyaJenis && isset(KriteriaPemeriksaan::JENIS[$request->input('jenis', '')]) ? $request->input('jenis') : null;
 
         $items = KriteriaPemeriksaan::query()
-            ->when($q, fn($query) => $query
+            ->when($q, fn($query) => $query->where(fn($w) => $w
                 ->where('kode',       'like', "%$q%")
                 ->orWhere('kategori', 'like', "%$q%")
                 ->orWhere('deskripsi','like', "%$q%")
-            )
+            ))
+            ->when($jenis, fn($query) => $query->where('jenis', $jenis))
+            ->when($punyaJenis, fn($query) => $query->orderBy('jenis')) // buku dulu, lalu buklet
             ->orderBy('urutan')
             ->paginate(25)
             ->withQueryString();
@@ -45,7 +49,7 @@ class KriteriaController extends Controller
         $tipes   = KriteriaPemeriksaan::tipeOptions();
         $targets = KriteriaPemeriksaan::targetOptions();
 
-        return view('admin.kriteria.index', compact('items', 'tipes', 'targets', 'q'));
+        return view('admin.kriteria.index', compact('items', 'tipes', 'targets', 'q', 'jenis', 'punyaJenis'));
     }
 
     // ── GET /admin/kriteria/create ────────────────────────────
@@ -351,6 +355,9 @@ class KriteriaController extends Controller
             'param_cek_rt'       => 'nullable|in:arab,romawi,ganjil,genap',
             'param_daftar'       => 'nullable|in:isi,tabel,gambar',
             'param_halaman_font' => 'nullable|in:kover,judul,belakang',
+            'param_cek_buklet'   => 'nullable|in:maks_halaman,kelipatan,katalog_nopub,tanpa_issn,tanpa_romawi,kover,anatomi,bebas_paritas',
+            'param_angka_buklet' => 'nullable|integer|min:1|max:999',
+            'jenis'              => 'nullable|in:' . implode(',', array_keys(KriteriaPemeriksaan::JENIS)),
         ]);
 
         $tipe  = $data['tipe_cek'];
@@ -383,6 +390,15 @@ class KriteriaController extends Controller
             'running_title'  => ['cek' => $request->input('param_cek_rt', 'arab')],
             'daftar_halaman' => ['daftar' => $request->input('param_daftar', 'isi')],
             'font_bps'       => ['halaman' => $request->input('param_halaman_font', 'kover')],
+            'buklet'         => (function () use ($request) {
+                $cek = $request->input('param_cek_buklet', 'maks_halaman');
+                $angka = (int) $request->input('param_angka_buklet');
+                return ['cek' => $cek] + match ($cek) {
+                    'maks_halaman' => ['max' => $angka ?: 48],
+                    'kelipatan'    => ['n' => $angka ?: 4],
+                    default        => [],
+                };
+            })(),
             'contains', 'not_contains' => array_filter([
                 'text' => $request->input('param_text'),
                 'case' => $request->boolean('param_case'),
@@ -411,6 +427,11 @@ class KriteriaController extends Controller
 
         $data['parameter'] = $param ?: null;
         $data['aktif']     = $request->boolean('aktif', true);
+        if (KriteriaPemeriksaan::punyaKolomJenis()) {
+            $data['jenis'] = KriteriaPemeriksaan::normalJenis($data['jenis'] ?? null);
+        } else {
+            unset($data['jenis']);
+        }
 
         foreach (array_keys($data) as $k) {
             if (str_starts_with($k, 'param_')) unset($data[$k]);
