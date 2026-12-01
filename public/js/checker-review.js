@@ -4105,5 +4105,161 @@ const CheckerReview = (() => {
         onFinishCb();
     }
 
-    return { init, start, next, prev, saveAndExit, setAll, simpanFokus, terapkanIsian, gabungHasil, pdfSiap, progresPdf, scanUlang, semuaSesuai, toggleSiblings, mountViewer, statusBadge, statusBadgeClass };
+    // ── Tempel evaluasi pusat ─────────────────────────────────
+    // Catatan evaluasi pasca rilis dari BPS pusat (sel Excel bernomor) → server memecah per poin & mengusulkan
+    // kriteria (EvaluasiPusatController) → petugas memastikan kriteria tiap poin → kriteria itu dipilihkan
+    // Tidak Sesuai + keterangan, poin tanpa kriteria jadi usulan item lainnya. Belum disimpan sampai petugas Simpan.
+    let evPoin = [];
+    const EV_LAIN = '__lain', EV_ABAIKAN = '__abaikan';
+    const evEl = id => document.getElementById(id);
+
+    function bukaEvaluasi() {
+        const entry = entries[fileIndex];
+        const modal = evEl('revModalEvaluasi');
+        if (!entry || !modal) return;
+        // modal di dalam panel tinjauan yang bisa tersembunyi: pindahkan ke body supaya selalu tampil
+        if (modal.parentElement !== document.body) {
+            document.body.appendChild(modal);
+            evEl('revEvCocokkan').addEventListener('click', cocokkanEvaluasi);
+            evEl('revEvTerapkan').addEventListener('click', terapkanEvaluasi);
+            evEl('revEvKembali').addEventListener('click', () => evLangkah(1));
+            evEl('revEvHasil').addEventListener('change', e => {
+                const sel = e.target.closest('[data-ev-kode]');
+                if (sel) { evPoin[+sel.dataset.evKode].pilih = sel.value; evRingkas(); }
+            });
+            evEl('revEvHasil').addEventListener('input', e => {
+                const t = e.target.closest('[data-ev-ket]');
+                if (t) evPoin[+t.dataset.evKet].keterangan = t.value;
+            });
+        }
+        evLangkah(evPoin.length && evPoin.entry === entry ? 2 : 1);
+        bootstrap.Modal.getOrCreateInstance(modal).show();
+        if (!evPoin.length) setTimeout(() => evEl('revEvTeks')?.focus(), 300);
+    }
+
+    function evLangkah(n) {
+        evEl('revEvTempel').hidden = n !== 1;
+        evEl('revEvHasil').hidden = n !== 2;
+        evEl('revEvCocokkan').hidden = n !== 1;
+        evEl('revEvTerapkan').hidden = n !== 2;
+        evEl('revEvKembali').hidden = n !== 2;
+        evPesan(null);
+    }
+
+    function evPesan(cls, teks) {
+        const box = evEl('revEvPesan');
+        box.hidden = !cls;
+        if (cls) { box.className = `alert ${cls} py-2 small mt-2 mb-0`; box.textContent = teks; }
+    }
+
+    async function cocokkanEvaluasi() {
+        const entry = entries[fileIndex];
+        const teks = evEl('revEvTeks').value.trim();
+        if (!teks) { evPesan('alert-warning', 'Tempel dulu teks evaluasinya.'); return; }
+        const btn = evEl('revEvCocokkan');
+        btn.disabled = true;
+        try {
+            const res = await fetch(catUrl('evaluasiUrl'), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': csrfToken },
+                body: JSON.stringify({ teks, kode: entry.checks.map(c => c.id), jenis: jenisEntry(entry) }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.message || `Server membalas ${res.status}`);
+            evPoin = data.poin.map(p => ({ ...p, pilih: p.kode || EV_LAIN }));
+            evPoin.entry = entry;
+            renderEvaluasi();
+            evLangkah(2);
+        } catch (e) {
+            evPesan('alert-danger', 'Gagal mencocokkan: ' + e.message);
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    function renderEvaluasi() {
+        const entry = evPoin.entry;
+        const ada = new Map(entry.checks.map(c => [c.id, c]));
+        // pemilih kriteria (js/pilih-cari.js, cepat seperti Cari kriteria di panel ini): daftar kriteria publikasi ini disimpan
+        // sekali; tiap baris hanya membawa kode usulannya
+        PilihCari.daftarKriteria('rev-ev', entry.checks.map(c => {
+            const [nama, ...isi] = String(c.deskripsi).split(' — ');
+            return { kode: c.id, kategori: c.kategori, nama: nama.trim(), isi: isi.join(' — ').trim() };
+        }));
+        const KHUSUS = [{ v: EV_LAIN, t: '➕ Item lainnya (catatan tambahan)' }, { v: EV_ABAIKAN, t: '✕ Abaikan poin ini' }];
+        const YAKIN = { tinggi: ['bg-green-lt', 'cocok'], sedang: ['bg-yellow-lt', 'mungkin'], rendah: ['bg-secondary-lt', 'tidak yakin'] };
+        evEl('revEvHasil').innerHTML = `
+            <p class="small text-secondary mb-2">Pastikan kriteria tiap poin. Kriteria yang dipilih diisi <strong>Tidak Sesuai</strong>
+                dengan keterangan di bawahnya; poin yang tidak punya kriteria bisa dijadikan <strong>item lainnya</strong>.
+                Belum tersimpan sampai klik Simpan di daftar Kriteria Tidak Sesuai.</p>
+            <div class="table-responsive"><table class="table table-sm table-vcenter mb-0">
+                <thead><tr><th style="width:3rem">No</th><th>Keterangan (bisa diedit)</th><th style="width:38%">Kriteria</th></tr></thead>
+                <tbody>${evPoin.map((p, i) => {
+                    const [cls, lbl] = YAKIN[p.yakin] || YAKIN.rendah;
+                    const kand = p.kandidat.filter(k => ada.has(k.kode));
+                    const c = ada.get(p.pilih);
+                    return `<tr>
+                        <td class="fw-semibold align-top">${esc(p.no)}</td>
+                        <td class="align-top"><textarea class="form-control form-control-sm" rows="2" data-ev-ket="${i}">${esc(p.keterangan)}</textarea></td>
+                        <td class="align-top">
+                            ${PilihCari.htmlKriteria(`data-ev-kode="${i}"`, 'rev-ev', kand.map(k => k.kode), p.pilih, KHUSUS)}
+                            <div class="small mt-1"><span class="badge ${cls}">${lbl}</span>
+                                ${c?.reviewed && c.status === TIDAK_SESUAI ? '<span class="text-secondary ms-1">sudah Tidak Sesuai, keterangan ditambahkan</span>' : ''}</div>
+                        </td></tr>`;
+                }).join('')}</tbody></table></div>`;
+        evRingkas();
+    }
+
+    function evRingkas() {
+        const nK = new Set(evPoin.filter(p => !p.pilih.startsWith('__')).map(p => p.pilih)).size;
+        const nL = evPoin.filter(p => p.pilih === EV_LAIN).length;
+        evEl('revEvTerapkan').querySelector('span').textContent =
+            `Terapkan: ${nK} kriteria Tidak Sesuai${nL ? ` + ${nL} item lainnya` : ''}`;
+    }
+
+    function terapkanEvaluasi() {
+        const entry = evPoin.entry;
+        if (!entry || entry !== entries[fileIndex]) { evPesan('alert-warning', 'Publikasi aktif sudah berganti, cocokkan ulang.'); evLangkah(1); return; }
+        collectGroup(); // isian di layar dulu, supaya tidak tertimpa saat digambar ulang
+        const ket = new Map(); // kode → keterangan poin-poinnya
+        const lain = [];
+        evPoin.forEach(p => {
+            const k = (p.keterangan || '').trim();
+            if (!k || p.pilih === EV_ABAIKAN) return;
+            if (p.pilih === EV_LAIN) lain.push(p);
+            else ket.set(p.pilih, [...(ket.get(p.pilih) || []), k]);
+        });
+
+        let n = 0;
+        ket.forEach((daftar, kode) => {
+            const c = entry.checks.find(x => x.id === kode);
+            if (!c) return;
+            // keterangan Tidak Sesuai yang sudah ada tidak dibuang: poin evaluasi ditambahkan di bawahnya
+            const lama = (pilihanAwal(c) === TIDAK_SESUAI ? (c.selKet ?? c.keterangan ?? '') : '').trim();
+            const baru = daftar.filter(d => !lama.includes(d));
+            c.selStatus = TIDAK_SESUAI;
+            c.selKet = [lama, ...baru].filter(Boolean).join('\n');
+            c.dipilih = true;
+            c.isianSipotret = `Evaluasi pusat: ${daftar.join(' · ')}`;
+            n++;
+        });
+        entry.usulanCatatan = [
+            ...(entry.usulanCatatan || []),
+            ...lain.map(p => ({
+                item: (p.konteks || p.teks).replace(/^pada\s+/i, '').replace(/^./, s => s.toUpperCase()).slice(0, 120),
+                keterangan: p.keterangan.trim(), flag_level: 'minor', kategori: null,
+            })),
+        ];
+
+        bootstrap.Modal.getInstance(evEl('revModalEvaluasi'))?.hide();
+        evPoin = [];
+        evEl('revEvTeks').value = '';
+        daftarAktif = 'mas'; // tampilkan daftar Kriteria Tidak Sesuai, tempat menyimpannya
+        renderGroupTetap();
+        renderFileTabs();
+        pesanSimpan('alert-info', `Evaluasi pusat diterapkan: ${n} kriteria ditandai Tidak Sesuai`
+            + `${lain.length ? `, ${lain.length} item lainnya diusulkan` : ''}. Periksa di daftar Kriteria Tidak Sesuai, lalu klik Simpan.`);
+    }
+
+    return { init, start, next, prev, saveAndExit, setAll, simpanFokus, terapkanIsian, gabungHasil, pdfSiap, progresPdf, scanUlang, semuaSesuai, toggleSiblings, mountViewer, statusBadge, statusBadgeClass, bukaEvaluasi };
 })();

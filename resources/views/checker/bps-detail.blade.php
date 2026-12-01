@@ -133,19 +133,33 @@
                             </div>
 
                             <div class="d-flex gap-2 flex-wrap">
-                                <button class="btn btn-primary" onclick="viewPDF()" id="btnViewPDF">
-                                    <i class="ti ti-eye me-1"></i> Lihat PDF
-                                </button>
-                                <a href="#" id="btnDownloadPDF" class="btn btn-success" download>
-                                    <i class="ti ti-download me-1"></i> Download PDF
-                                </a>
-                                <a href="#" id="btnOpenNewTab" class="btn btn-outline-primary" target="_blank">
-                                    <i class="ti ti-external-link me-1"></i> Buka di Tab Baru
-                                </a>
+                                {{-- PDF: lihat di halaman; unduh / tab baru di menu (href diisi renderPublication) --}}
+                                <div class="btn-group">
+                                    <button class="btn btn-primary" onclick="viewPDF()" id="btnViewPDF">
+                                        <i class="ti ti-eye me-1"></i> Lihat PDF
+                                    </button>
+                                    <button type="button" class="btn btn-primary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" id="btnPdfLain"
+                                            aria-expanded="false" title="Download / buka di tab baru">
+                                        <span class="visually-hidden">Pilihan PDF lain</span>
+                                    </button>
+                                    <div class="dropdown-menu">
+                                        <a href="#" id="btnDownloadPDF" class="dropdown-item" download>
+                                            <i class="ti ti-download me-2"></i> Download PDF
+                                        </a>
+                                        <a href="#" id="btnOpenNewTab" class="dropdown-item" target="_blank" rel="noopener">
+                                            <i class="ti ti-external-link me-2"></i> Buka di Tab Baru
+                                        </a>
+                                    </div>
+                                </div>
                                 @can('periksa')
                                 @include('checker.partials.jenis-publikasi')
                                 <button class="btn btn-outline-danger" onclick="checkQuality()" id="btnCheckQuality">
                                     <i class="ti ti-rosette-discount-check me-1"></i> Periksa Kualitas PDF
+                                </button>
+                                {{-- evaluasi BPS pusat langsung, tanpa meninjau PDF (js/evaluasi-pusat.js) --}}
+                                <button class="btn btn-outline-orange" onclick="tempelEvaluasi()" id="btnTempelEvaluasi" disabled
+                                        title="Tempel catatan evaluasi BPS pusat langsung, tanpa meninjau PDF">
+                                    <i class="ti ti-clipboard-text me-1"></i> Tempel Evaluasi Pusat
                                 </button>
                                 @endcan
                             </div>
@@ -213,6 +227,10 @@
 
             {{-- Step-by-step Review --}}
             @include('checker.partials.review-panel')
+
+            @can('periksa')
+                @include('checker.partials.evaluasi-pusat-modal')
+            @endcan
 
             {{-- Pilihan saat Periksa Kualitas PDF bila publikasi punya catatan SIPOTRET (lihat pilihPeriksa) --}}
             <div class="modal fade" id="modalPeriksa" tabindex="-1" aria-hidden="true">
@@ -312,6 +330,29 @@
                     <div class="card-actions"><span class="text-secondary small" id="sipotretRingkas"></span></div>
                 </div>
                 <div class="list-group list-group-flush" id="sipotretList"></div>
+                @can('periksa')
+                    {{-- salin catatan satu periode (dipilih) ke periode pemeriksaan lain, mis. evaluasi Oktober → November (salinSalin) --}}
+                    <div class="card-footer" id="salinBox" hidden>
+                        <div class="d-flex flex-wrap align-items-center gap-2 small">
+                            <i class="ti ti-copy text-primary"></i>
+                            <span>Salin catatan</span>
+                            <select id="salinDari" class="form-select form-select-sm w-auto" aria-label="Periode sumber"></select>
+                            <span>ke</span>
+                            <select id="salinBulan" class="form-select form-select-sm w-auto" aria-label="Bulan tujuan">
+                                @for($m = 1; $m <= 12; $m++)
+                                    <option value="{{ $m }}" @selected($m === now()->month)>{{ \Carbon\Carbon::create()->month($m)->translatedFormat('F') }}</option>
+                                @endfor
+                            </select>
+                            <select id="salinTahun" class="form-select form-select-sm w-auto" aria-label="Tahun tujuan">
+                                @for($y = now()->year + 1; $y >= now()->year - 2; $y--)
+                                    <option value="{{ $y }}" @selected($y === now()->year)>{{ $y }}</option>
+                                @endfor
+                            </select>
+                            <button type="button" class="btn btn-sm btn-outline-primary" id="salinCek"><i class="ti ti-eye me-1"></i>Cek</button>
+                        </div>
+                        <div id="salinHasil" class="small mt-2" hidden></div>
+                    </div>
+                @endcan
             </div>
 
             {{-- Additional Info --}}
@@ -341,8 +382,13 @@
 <script src="{{ asset('js/checker-review.js') }}?v={{ filemtime(public_path('js/checker-review.js')) }}"></script>
 <script src="{{ asset('js/penugasan.js') }}?v={{ filemtime(public_path('js/penugasan.js')) }}"></script>
 <script src="{{ asset('js/pdf-extract.js') }}?v={{ filemtime(public_path('js/pdf-extract.js')) }}"></script>
+<script src="{{ asset('js/evaluasi-pusat.js') }}?v={{ filemtime(public_path('js/evaluasi-pusat.js')) }}"></script>
 <script>
 const CSRF = document.querySelector('meta[name=csrf-token]')?.content ?? '';
+// setelah evaluasi pusat disimpan (dan dikirim), riwayat SIPOTRET di halaman ini langsung memuat isian baru
+EvaluasiPusat.init({ csrf: CSRF, onSimpan: () => muatUlangSipotret() });
+// kembali ke halaman ini lewat tombol Back: browser memakai salinan lama (bfcache) → ambil ulang riwayat SIPOTRET
+window.addEventListener('pageshow', e => { if (e.persisted && publicationData) muatUlangSipotret(); });
 const PDFJS_VIEWER = '{{ asset("pdfjs/web/viewer.html") }}';
 CheckerReview.init({ viewerUrl: PDFJS_VIEWER, csrf: CSRF, saveUrl: '{{ route("checker.hasil.review_kategori", "__ID__") }}', contohUrl: '{{ route("checker.contoh.json") }}' });
 PdfExtract.init({ pdfjsBuild: '{{ asset("pdfjs/build") }}/' });
@@ -428,9 +474,12 @@ function renderPublication(pub) {
     document.getElementById('btnDownloadPDF').href      = hasPdf ? unduhPdfUrl() : '#';
     document.getElementById('btnOpenNewTab').href       = hasPdf ? pdfUrl : '#';
     document.getElementById('btnViewPDF').disabled      = !hasPdf;
+    document.getElementById('btnPdfLain').disabled      = !hasPdf;
     // tombol periksa tidak dirender untuk role 'user' (hanya melihat)
     const btnCheck = document.getElementById('btnCheckQuality');
     if (btnCheck) btnCheck.disabled = !hasPdf;
+    const btnEval = document.getElementById('btnTempelEvaluasi');
+    if (btnEval) btnEval.disabled = !hasPdf; // hasil evaluasi butuh PDF Web BPS (syarat kirim ke SIPOTRET)
 
     document.getElementById('pubId').textContent = pub.pub_id || '-';
 
@@ -626,11 +675,22 @@ function renderTugas(t) {
     box.hidden = !t && !sel;
     document.getElementById('tugasBadge').innerHTML = t ? Penugasan.badge(t) : '<span class="text-secondary small">belum ditugaskan</span>';
     if (sel) sel.value = t ? String(t.user_id) : '';
-    const btn = document.getElementById('btnCheckQuality');
-    if (btn && !Penugasan.boleh(t)) {
-        btn.disabled = true;
-        btn.title = `Ditugaskan ke ${t.nama}. Hanya pemeriksa yang ditugaskan (dan admin) yang bisa memeriksa.`;
-    }
+    ['btnCheckQuality', 'btnTempelEvaluasi'].forEach(id => {
+        const btn = document.getElementById(id);
+        if (btn && !Penugasan.boleh(t)) {
+            btn.disabled = true;
+            btn.title = `Ditugaskan ke ${t.nama}. Hanya pemeriksa yang ditugaskan (dan admin) yang bisa memeriksa.`;
+        }
+    });
+    // tombol edit/hapus catatan SIPOTRET ikut penugasan (riwayat digambar sebelum penugasan terbaca)
+    if (Array.isArray(sipotretRiwayat)) renderSipotret(sipotretRiwayat);
+}
+
+/** Tempel evaluasi BPS pusat untuk publikasi ini (tanpa meninjau PDF). */
+function tempelEvaluasi() {
+    if (!publicationData || !pdfUrl || !Penugasan.boleh(tugasPub)) return;
+    EvaluasiPusat.buka({ ...publicationData, domain: publicationData.domain || getUrlParams().domain,
+        jenis: document.getElementById('jenisPublikasi')?.value });
 }
 
 document.getElementById('tugasUser')?.addEventListener('change', async e => {
@@ -817,6 +877,8 @@ function renderSipotret(riwayat) {
     const card = document.getElementById('sipotretCard');
     if (!Array.isArray(riwayat)) { card.style.display = 'none'; return; }
     card.style.display = 'block';
+    catatanSipotret = new Map();
+    renderSalin(riwayat);
 
     const list = document.getElementById('sipotretList');
     document.getElementById('sipotretRingkas').textContent = riwayat.length ? `${riwayat.length} periode` : '';
@@ -829,27 +891,316 @@ function renderSipotret(riwayat) {
 
     list.innerHTML = riwayat.map((r, i) => {
         const [cls, icon, label] = TAHAP_SIPOTRET[r.tahap] || TAHAP_SIPOTRET.belum;
+        const bisaPindah = BISA_EDIT_SIPOTRET && PINDAH_URL && Penugasan.boleh(tugasPub);
         const head = `
             <div class="d-flex align-items-center gap-2 flex-wrap">
                 <strong>${BULAN[r.bulan] || r.bulan} ${r.tahun}</strong>
                 <span class="badge ${cls}"><i class="ti ti-${icon} me-1"></i>${label}</span>
-                ${r.catatan.length ? `<span class="text-secondary small ms-auto">${r.catatan.length} catatan</span>` : ''}
+                <span class="ms-auto d-flex align-items-center gap-2">
+                    ${r.catatan.length ? `<span class="text-secondary small">${r.catatan.length} catatan</span>` : ''}
+                    ${bisaPindah ? `<button type="button" class="btn btn-sm btn-ghost-secondary py-0" data-pindah="${r.bulan}-${r.tahun}"
+                            title="Salah pilih bulan saat kirim? Pindahkan pemeriksaan periode ini ke bulan lain"><i class="ti ti-calendar-share me-1"></i>Pindah bulan</button>` : ''}
+                </span>
             </div>`;
-        if (!r.catatan.length) return `<div class="list-group-item">${head}</div>`;
+        const formPindah = '<div class="mt-2" data-pindah-form hidden></div>';
+        if (!r.catatan.length) return `<div class="list-group-item">${head}${formPindah}</div>`;
 
         // periode terbaru langsung terbuka, sisanya bisa dibuka
         return `<details class="list-group-item" ${i === 0 ? 'open' : ''}>
             <summary class="list-unstyled" style="cursor:pointer;">${head}</summary>
+            ${formPindah}
             <ol class="small mt-2 mb-0 ps-3">
-                ${r.catatan.map(c => `<li class="mb-1">
-                    <div class="text-secondary">${c.kode ? `<span class="font-monospace">${esc(c.kode)}</span> · ` : ''}${esc(c.kategori || 'Item lainnya')}</div>
-                    <div>${esc(c.catatan)}</div>
-                    ${c.keterangan ? `<div class="text-danger">${esc(c.keterangan)}</div>` : ''}
-                </li>`).join('')}
+                ${r.catatan.map(c => `<li class="mb-2" data-catatan-id="${c.id}">${htmlCatatanSipotret(c, r)}</li>`).join('')}
             </ol>
         </details>`;
     }).join('');
 }
+
+// ── EDIT / HAPUS CATATAN SIPOTRET ─────────────────────────────
+// Langsung ke pasca_rilis_catatan (SipotretController::ubahCatatan/hapusCatatan). Level hanya untuk item lainnya;
+// level item master mengikuti master SIPOTRET.
+const BISA_EDIT_SIPOTRET = @json(Gate::allows('periksa') && Route::has('checker.sipotret.catatan.ubah'));
+const CATATAN_URL = @json(Route::has('checker.sipotret.catatan.ubah') ? route('checker.sipotret.catatan.ubah', '__ID__') : null);
+const LEVEL_SIPOTRET = { minor: 'bg-yellow-lt', moderate: 'bg-orange-lt', major: 'bg-red-lt' };
+let catatanSipotret = new Map(); // id → { c, r } untuk form edit
+
+function htmlCatatanSipotret(c, r) {
+    catatanSipotret.set(c.id, { c, r });
+    const bisa = BISA_EDIT_SIPOTRET && Penugasan.boleh(tugasPub);
+    return `<div class="d-flex gap-2 align-items-start">
+        <div class="flex-fill" style="min-width:0;">
+            <div class="text-secondary">${c.kode ? `<span class="font-monospace">${esc(c.kode)}</span> · ` : ''}${esc(c.kategori || 'Item lainnya')}
+                ${c.flag ? `<span class="badge ${LEVEL_SIPOTRET[c.flag] || 'bg-secondary-lt'} ms-1">${esc(c.flag)}</span>` : ''}</div>
+            <div>${esc(c.catatan)}</div>
+            ${c.keterangan ? `<div class="text-danger text-break" style="white-space:pre-line;">${esc(c.keterangan)}</div>` : ''}
+        </div>
+        ${bisa ? `<div class="d-flex flex-shrink-0">
+            <button type="button" class="btn btn-sm btn-ghost-primary btn-icon" data-catatan-edit title="Edit keterangan${c.custom ? ' / level' : ''}"><i class="ti ti-pencil"></i></button>
+            <button type="button" class="btn btn-sm btn-ghost-danger btn-icon" data-catatan-hapus title="Hapus catatan ini dari SIPOTRET"><i class="ti ti-trash"></i></button>
+        </div>` : ''}
+    </div>`;
+}
+
+function formCatatanSipotret(c) {
+    return `<div class="border rounded p-2 bg-body-tertiary">
+        <div class="text-secondary mb-1">${c.kode ? `<span class="font-monospace">${esc(c.kode)}</span> · ` : ''}${esc(c.catatan)}</div>
+        <textarea class="form-control form-control-sm mb-2" rows="3" data-catatan-ket>${esc(c.keterangan)}</textarea>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            ${c.custom ? `<select class="form-select form-select-sm w-auto" data-catatan-flag aria-label="Level">
+                <option value="" ${!c.flag ? 'selected' : ''}>Tanpa level (tidak perlu perbaikan)</option>
+                ${['minor', 'moderate', 'major'].map(f => `<option value="${f}" ${c.flag === f ? 'selected' : ''}>${f}</option>`).join('')}
+            </select>` : '<span class="text-secondary">Level mengikuti item master SIPOTRET</span>'}
+            <span class="ms-auto d-flex gap-1">
+                <button type="button" class="btn btn-sm" data-catatan-batal>Batal</button>
+                <button type="button" class="btn btn-sm btn-primary" data-catatan-simpan><i class="ti ti-device-floppy me-1"></i>Simpan</button>
+            </span>
+        </div>
+        <div class="text-danger mt-1" data-catatan-pesan hidden></div>
+    </div>`;
+}
+
+async function kirimCatatanSipotret(id, method, body) {
+    const res = await fetch(CATATAN_URL.replace('__ID__', id), {
+        method,
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': CSRF },
+        body: JSON.stringify({ pub_id: String(publicationData.pub_id), ...body }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || (data.errors ? Object.values(data.errors).flat()[0] : null) || data.message || `Server membalas ${res.status}`);
+}
+
+document.getElementById('sipotretList').addEventListener('click', async e => {
+    const li = e.target.closest('li[data-catatan-id]');
+    if (!li) return;
+    const id = +li.dataset.catatanId;
+    const { c, r } = catatanSipotret.get(id) || {};
+    if (!c) return;
+    const periode = `${BULAN[r.bulan]} ${r.tahun}`;
+
+    if (e.target.closest('[data-catatan-edit]')) {
+        li.innerHTML = formCatatanSipotret(c);
+        li.querySelector('[data-catatan-ket]').focus();
+    } else if (e.target.closest('[data-catatan-batal]')) {
+        li.innerHTML = htmlCatatanSipotret(c, r);
+    } else if (e.target.closest('[data-catatan-simpan]')) {
+        const btn = e.target.closest('[data-catatan-simpan]');
+        const ket = li.querySelector('[data-catatan-ket]').value.trim();
+        const pesan = li.querySelector('[data-catatan-pesan]');
+        if (!ket) { pesan.hidden = false; pesan.textContent = 'Keterangan tidak boleh kosong.'; return; }
+        btn.disabled = true;
+        try {
+            await kirimCatatanSipotret(id, 'PATCH', { keterangan: ket, flag_level: li.querySelector('[data-catatan-flag]')?.value || null });
+            await muatUlangSipotret();
+            showAlert('success', `Catatan SIPOTRET ${esc(periode)} diperbarui.`);
+        } catch (err) {
+            pesan.hidden = false; pesan.textContent = 'Gagal menyimpan: ' + err.message;
+            btn.disabled = false;
+        }
+    } else if (e.target.closest('[data-catatan-hapus]')) {
+        if (!(await Dialog.confirm(`"${c.catatan}"${c.keterangan ? `\n\n${c.keterangan}` : ''}`,
+            { title: `Hapus catatan SIPOTRET ${periode}?`, okText: 'Hapus', warning: true }))) return;
+        try {
+            await kirimCatatanSipotret(id, 'DELETE', {});
+            await muatUlangSipotret();
+            showAlert('success', `Catatan SIPOTRET ${esc(periode)} dihapus.`);
+        } catch (err) {
+            showAlert('danger', 'Gagal menghapus: ' + esc(err.message));
+        }
+    }
+});
+
+// ── PINDAH PERIODE (salah pilih bulan saat kirim ke SIPOTRET) ──
+// Pratinjau dulu (SipotretService::pindahPeriode): tujuan belum ada → bulan diganti; sudah ada → catatan digabung.
+const PINDAH_URL = @json(Route::has('checker.sipotret.pindah_periode') ? route('checker.sipotret.pindah_periode') : null);
+
+function formPindahHtml(dari) {
+    const kini = new Date();
+    let b = kini.getMonth() + 1, t = kini.getFullYear();
+    if (b === dari.bulan && t === dari.tahun) { b = b === 12 ? 1 : b + 1; if (b === 1) t++; } // bawaan: bulan ini, atau bulan berikutnya
+    const tahun = [t + 1, t, t - 1, t - 2];
+    return `<div class="border rounded p-2 bg-body-tertiary small">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <span>Pindahkan pemeriksaan <strong>${BULAN[dari.bulan]} ${dari.tahun}</strong> ke</span>
+            <select class="form-select form-select-sm w-auto" data-pindah-bulan>${BULAN.slice(1).map((n, i) => `<option value="${i + 1}" ${i + 1 === b ? 'selected' : ''}>${n}</option>`).join('')}</select>
+            <select class="form-select form-select-sm w-auto" data-pindah-tahun>${tahun.map(y => `<option value="${y}" ${y === t ? 'selected' : ''}>${y}</option>`).join('')}</select>
+            <button type="button" class="btn btn-sm btn-outline-primary" data-pindah-cek><i class="ti ti-eye me-1"></i>Cek</button>
+            <button type="button" class="btn btn-sm" data-pindah-batal>Batal</button>
+        </div>
+        <div class="mt-2" data-pindah-hasil hidden></div>
+    </div>`;
+}
+
+async function kirimPindah(dari, ke, simpan) {
+    const res = await fetch(PINDAH_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': CSRF },
+        body: JSON.stringify({ pub_id: String(publicationData.pub_id), dari_bulan: dari.bulan, dari_tahun: dari.tahun,
+            ke_bulan: ke.bulan, ke_tahun: ke.tahun, simpan }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || (data.errors ? Object.values(data.errors).flat()[0] : null) || data.message || `Server membalas ${res.status}`);
+    return data;
+}
+
+document.getElementById('sipotretList').addEventListener('click', async e => {
+    const tombol = e.target.closest('[data-pindah]');
+    const item = e.target.closest('.list-group-item');
+    if (!item) return;
+    const box = item.querySelector('[data-pindah-form]');
+    if (tombol) {
+        e.preventDefault(); e.stopPropagation(); // tombol di <summary>: jangan buka/tutup daftar catatan
+        const [bulan, tahun] = tombol.dataset.pindah.split('-').map(Number);
+        if (item.tagName === 'DETAILS') item.open = true;
+        box.dataset.dari = tombol.dataset.pindah;
+        box.innerHTML = formPindahHtml({ bulan, tahun });
+        box.hidden = false;
+        return;
+    }
+    if (!box || box.hidden) return;
+    const [db, dt] = (box.dataset.dari || '').split('-').map(Number);
+    const dari = { bulan: db, tahun: dt };
+    const ke = { bulan: +box.querySelector('[data-pindah-bulan]').value, tahun: +box.querySelector('[data-pindah-tahun]').value };
+    const hasil = box.querySelector('[data-pindah-hasil]');
+    const nama = p => `${BULAN[p.bulan]} ${p.tahun}`;
+
+    if (e.target.closest('[data-pindah-batal]')) { box.hidden = true; box.innerHTML = ''; return; }
+    if (e.target.closest('[data-pindah-cek]')) {
+        const btn = e.target.closest('[data-pindah-cek]');
+        btn.disabled = true;
+        try {
+            const r = await kirimPindah(dari, ke, false);
+            hasil.hidden = false;
+            if (!r.bisa) { hasil.innerHTML = `<span class="text-warning"><i class="ti ti-info-circle me-1"></i>${esc(r.alasan)}</span>`; return; }
+            const jelas = r.aksi === 'ubah'
+                ? `Periode <strong>${esc(nama(dari))}</strong> diganti jadi <strong>${esc(nama(ke))}</strong>, ${r.catatan} catatan beserta status perbaikannya ikut pindah.`
+                : `${esc(nama(ke))} sudah ada di SIPOTRET: <strong>${r.pindah}</strong> catatan digabung ke sana${r.dobel ? `, ${r.dobel} sama persis tidak didobel` : ''}, lalu periode ${esc(nama(dari))} dihapus.`;
+            hasil.innerHTML = `<div class="d-flex flex-wrap align-items-center gap-2"><span>${jelas}</span>
+                <button type="button" class="btn btn-sm btn-primary" data-pindah-simpan><i class="ti ti-calendar-share me-1"></i>Pindahkan</button></div>`;
+        } catch (err) {
+            hasil.hidden = false; hasil.innerHTML = `<span class="text-danger">Gagal mengecek: ${esc(err.message)}</span>`;
+        } finally { btn.disabled = false; }
+        return;
+    }
+    if (e.target.closest('[data-pindah-simpan]')) {
+        if (!(await Dialog.confirm(`Pemeriksaan publikasi ini di SIPOTRET dipindah dari ${nama(dari)} ke ${nama(ke)}.`,
+            { title: 'Pindahkan periode?', okText: 'Pindahkan' }))) return;
+        try {
+            await kirimPindah(dari, ke, true);
+            await muatUlangSipotret();
+            showAlert('success', `Pemeriksaan ${esc(nama(dari))} dipindah ke ${esc(nama(ke))}.`);
+        } catch (err) {
+            hasil.hidden = false; hasil.innerHTML = `<span class="text-danger">Gagal memindahkan: ${esc(err.message)}</span>`;
+        }
+    }
+});
+// ganti bulan/tahun tujuan → pratinjau lama tidak berlaku
+document.getElementById('sipotretList').addEventListener('change', e => {
+    if (!e.target.closest('[data-pindah-bulan], [data-pindah-tahun]')) return;
+    const h = e.target.closest('[data-pindah-form]')?.querySelector('[data-pindah-hasil]');
+    if (h) { h.hidden = true; h.innerHTML = ''; }
+});
+
+// ── SALIN CATATAN SIPOTRET KE PERIODE LAIN ────────────────────
+// Pilih periode sumber (yang punya catatan) & periode tujuan → Cek (pratinjau) → Salin. Sama dengan "Dari History"
+// SIPOTRET: catatan disalin apa adanya, yang sudah ada di tujuan tidak didobel (SipotretService::salinSebelumnya).
+const SALIN_URL = @json(Route::has('checker.sipotret.salin') ? route('checker.sipotret.salin') : null);
+
+function renderSalin(riwayat) {
+    const box = document.getElementById('salinBox');
+    if (!box || !SALIN_URL) return;
+    const sumber = (riwayat || []).filter(r => r.catatan.length);
+    box.hidden = !sumber.length;
+    const sel = document.getElementById('salinDari');
+    const lama = sel.value;
+    sel.innerHTML = sumber.map(r => `<option value="${r.bulan}-${r.tahun}">${BULAN[r.bulan]} ${r.tahun} (${r.catatan.length} catatan)</option>`).join('');
+    if (lama && [...sel.options].some(o => o.value === lama)) sel.value = lama;
+    else {
+        // bawaan: periode terbaru yang bukan periode tujuan (bulan ini)
+        const tujuan = `${document.getElementById('salinBulan').value}-${document.getElementById('salinTahun').value}`;
+        const lain = [...sel.options].find(o => o.value !== tujuan);
+        if (lain) sel.value = lain.value;
+    }
+    salinReset();
+}
+
+function salinReset() {
+    const h = document.getElementById('salinHasil');
+    if (h) { h.hidden = true; h.innerHTML = ''; }
+}
+
+function salinIsian(simpan) {
+    const [dari_bulan, dari_tahun] = document.getElementById('salinDari').value.split('-').map(Number);
+    return { pub_ids: [String(publicationData.pub_id)], simpan, dari_bulan, dari_tahun,
+        bulan: +document.getElementById('salinBulan').value, tahun: +document.getElementById('salinTahun').value };
+}
+
+async function salinKirim(simpan) {
+    const res = await fetch(SALIN_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': CSRF },
+        body: JSON.stringify(salinIsian(simpan)),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || (data.errors ? Object.values(data.errors).flat()[0] : null) || data.message || `Server membalas ${res.status}`);
+    return data.laporan?.[0] || null;
+}
+
+async function salinCek() {
+    if (!publicationData || !Penugasan.boleh(tugasPub)) return;
+    const isi = salinIsian(false);
+    const h = document.getElementById('salinHasil');
+    const btn = document.getElementById('salinCek');
+    const asal = `${BULAN[isi.dari_bulan]} ${isi.dari_tahun}`, tujuan = `${BULAN[isi.bulan]} ${isi.tahun}`;
+    if (isi.dari_bulan === isi.bulan && isi.dari_tahun === isi.tahun) {
+        h.hidden = false; h.innerHTML = '<span class="text-warning">Periode sumber dan tujuan sama.</span>'; return;
+    }
+    btn.disabled = true;
+    try {
+        const r = await salinKirim(false);
+        h.hidden = false;
+        if (!r?.bisa) { h.innerHTML = `<span class="text-warning"><i class="ti ti-info-circle me-1"></i>${esc(r?.alasan || 'Tidak ada yang bisa disalin.')}</span>`; return; }
+        h.innerHTML = `<div class="d-flex flex-wrap align-items-center gap-2">
+            <span><strong>${r.baru}</strong> dari ${r.catatan} catatan ${esc(asal)} akan disalin ke <strong>${esc(tujuan)}</strong>${r.sudah ? ` · ${r.sudah} sudah ada / tidak disalin` : ''}${r.diputuskan?.length ? ` · ${r.diputuskan.length} sudah dinilai Sesuai/Skip oleh pemeriksa` : ''}.</span>
+            <button type="button" class="btn btn-sm btn-primary" id="salinSimpan"><i class="ti ti-copy me-1"></i>Salin ${r.baru} catatan</button>
+        </div>`;
+        document.getElementById('salinSimpan').addEventListener('click', () => salinSimpan(r.baru, asal, tujuan));
+    } catch (e) {
+        h.hidden = false; h.innerHTML = `<span class="text-danger">Gagal mengecek: ${esc(e.message)}</span>`;
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+async function salinSimpan(n, asal, tujuan) {
+    if (!(await Dialog.confirm(`${n} catatan ${asal} ditulis ke Pasca Rilis SIPOTRET periode ${tujuan}.`,
+        { title: 'Salin catatan ke SIPOTRET?', okText: 'Salin' }))) return;
+    const h = document.getElementById('salinHasil');
+    try {
+        const r = await salinKirim(true);
+        await muatUlangSipotret();
+        showAlert('success', `${r?.baru ?? n} catatan ${esc(asal)} disalin ke SIPOTRET periode ${esc(tujuan)}.`);
+    } catch (e) {
+        h.hidden = false; h.innerHTML = `<span class="text-danger">Gagal menyalin: ${esc(e.message)}</span>`;
+    }
+}
+
+/** Ambil ulang riwayat SIPOTRET publikasi ini saja (tanpa memuat ulang seluruh halaman). */
+async function muatUlangSipotret() {
+    const { pub_id, domain } = getUrlParams();
+    const res = await fetch('{{ route("checker.bps.detail") }}', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': CSRF },
+        body: JSON.stringify({ pub_id, domain }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return;
+    sipotretRiwayat = Array.isArray(data.sipotret) ? data.sipotret : null;
+    sipotretIsian   = data.sipotret_isian || null;
+    renderSipotret(data.sipotret);
+}
+
+document.getElementById('salinCek')?.addEventListener('click', salinCek);
+['salinDari', 'salinBulan', 'salinTahun'].forEach(id => document.getElementById(id)?.addEventListener('change', salinReset));
 
 const statusBadge = CheckerReview.statusBadge;
 

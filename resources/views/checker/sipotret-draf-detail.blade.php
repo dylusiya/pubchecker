@@ -104,7 +104,7 @@
                     <a href="{{ $linkSipotret }}" target="_blank" rel="noopener" class="btn btn-lg"><i class="ti ti-external-link me-1"></i> Ingatkan PJK</a>
                     @if($versiFile->isNotEmpty() && $bolehAbs && (!$p['abstraksi'] || !$p['abstraksi_en']))
                         <button type="button" class="btn btn-primary btn-lg" data-buka-langkah="2" data-fokus="#formAbstraksi"><i class="ti ti-pencil me-1"></i> Lengkapi abstraksi</button>
-                    @elseif($isAdmin && !$p['rilis'])<button type="button" class="btn btn-primary btn-lg" data-buka-langkah="2" data-fokus="#formUpload"><i class="ti ti-upload me-1"></i> Upload atas nama PJK</button>@endif
+                    @elseif($isAdmin)<button type="button" class="btn btn-primary btn-lg" data-buka-langkah="2" data-fokus="#formUpload"><i class="ti ti-upload me-1"></i> Upload atas nama PJK</button>@endif
                 @elseif($nKini === 4 && $boleh && $isAdmin && $sprp && in_array($sprp['hasil'], [null, 'ditolak'], true))
                     <button type="button" class="btn btn-primary btn-lg" data-buka-langkah="4" data-fokus="#formSprp"><i class="ti ti-file-upload me-1"></i> Upload SPRP atas nama PJK</button>
                 @elseif($nKini)
@@ -332,8 +332,8 @@
                     </div>
                 </div>
 
-                {{-- admin: upload atas nama PJK (mis. PJK telat) --}}
-                @if(!$p['rilis'] && $isAdmin)
+                {{-- admin: upload atas nama PJK (mis. PJK telat, atau ralat walau sudah final/rilis) --}}
+                @if($isAdmin)
                     <details class="mt-3 border rounded" id="kartuUpload" @if($versiFile->isEmpty() && $tg && $tg['h7'] < $hariIni) open @endif>
                         <summary class="p-2 fw-semibold"><i class="ti ti-upload me-1"></i> Upload draf atas nama PJK</summary>
                         <div class="p-3 pt-0">

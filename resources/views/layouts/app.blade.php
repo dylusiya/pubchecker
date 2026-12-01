@@ -46,9 +46,8 @@
                     <div class="container-xl">
                         <div class="row g-2 align-items-center">
                             <div class="col">
-                                @hasSection('pretitle')
-                                    <div class="page-pretitle">@yield('pretitle')</div>
-                                @endif
+                                {{-- breadcrumb Tabler (dari nama rute); halaman yang belum dipetakan tetap menampilkan pretitle --}}
+                                @include('layouts.partials.breadcrumbs')
                                 <h2 class="page-title">@yield('page-title')</h2>
                                 @hasSection('page-subtitle')
                                     <div class="text-secondary mt-1">@yield('page-subtitle')</div>

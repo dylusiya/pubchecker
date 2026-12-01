@@ -3,6 +3,8 @@
     Dipakai bersama oleh checker.blade.php (upload) & bps-detail.blade.php (import API)
     lewat CheckerReview (public/js/checker-review.js) — satu tempat perbaikan untuk keduanya.
 --}}
+{{-- Tom Select untuk pilihan kriteria yang bisa dicari (tabel Tempel evaluasi pusat) --}}
+@include('checker.partials.tom-select')
 <div id="reviewSection" style="display:none;"
      data-catatan-url="{{ route('checker.hasil.catatan', '__ID__') }}"
      data-catatan-hapus-url="{{ route('checker.catatan.destroy', '__ID__') }}"
@@ -13,6 +15,7 @@
      data-detail-show-url="{{ route('checker.bps.detail.show') }}"
      data-scan-url="{{ route('checker.hasil.scan_ulang', '__ID__') }}"
      data-sipotret-draf-url="{{ route('checker.hasil.sipotret_draf', '__ID__') }}"
+     data-evaluasi-url="{{ route('checker.evaluasi_pusat.cocokkan') }}"
      {{-- panjang maksimal nama item catatan tambahan (kolom item pubchecker) --}}
      data-max-item="{{ \App\Models\CatatanTambahan::MAX_NAMA }}"
      {{-- kriteria bertipe manual ("Perlu diperiksa manual…"): tidak ikut daftar Konfirmasi temuan otomatis --}}
@@ -53,6 +56,12 @@
                                 onclick="CheckerReview.semuaSesuai()"
                                 title="Tandai semua kriteria Sesuai lalu simpan; yang sudah Tidak Sesuai dan catatan tambahan tidak diubah">
                             <i class="ti ti-rosette-discount-check me-1"></i>Tandai semua sesuai
+                        </button>
+                        {{-- evaluasi pasca rilis BPS pusat (teks bernomor dari Excel) → Tidak Sesuai per kriteria — CheckerReview.bukaEvaluasi --}}
+                        <button type="button" class="btn btn-link btn-sm p-0 ms-2 text-orange text-decoration-none" id="revEvaluasi"
+                                onclick="CheckerReview.bukaEvaluasi()"
+                                title="Tempel catatan evaluasi dari BPS pusat; tiap poin dicocokkan ke kriterianya dan diisi Tidak Sesuai">
+                            <i class="ti ti-clipboard-text me-1"></i>Tempel evaluasi pusat
                         </button>
                     </small>
                     {{-- Acuan isian awal: catatan SIPOTRET periode berapa yang dipakai untuk kriteria yang belum ditinjau (satu baris).
@@ -284,6 +293,36 @@
                 </div>
             </div>
             </div>{{-- /revModeTab --}}
+        </div>
+    </div>
+
+    {{-- Tempel evaluasi pusat: langkah 1 tempel teks, langkah 2 pastikan kriteria tiap poin (CheckerReview.bukaEvaluasi) --}}
+    <div class="modal modal-blur fade" id="revModalEvaluasi" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-xl modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title"><i class="ti ti-clipboard-text text-orange me-1"></i>Tempel evaluasi pusat</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+                </div>
+                <div class="modal-body">
+                    <div id="revEvTempel">
+                        <p class="small text-secondary mb-2">
+                            Salin sel catatan evaluasi dari Excel lalu tempel di sini. Poin <strong>1.</strong> <strong>2.</strong> …
+                            dan sub-poin <strong>a.</strong> <strong>b.</strong> dipisah otomatis, lalu dicocokkan ke kriteria.
+                        </p>
+                        <textarea id="revEvTeks" class="form-control font-monospace small" rows="14"
+                                  placeholder="1. Pada halaman kover …&#10;2. Pada halaman katalog:&#10;    a. Nomor publikasi …&#10;    b. …"></textarea>
+                    </div>
+                    <div id="revEvHasil" hidden></div>
+                    <div id="revEvPesan" class="alert py-2 small mt-2 mb-0" hidden></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-link me-auto" id="revEvKembali" hidden><i class="ti ti-arrow-left me-1"></i>Ubah teks</button>
+                    <button type="button" class="btn" data-bs-dismiss="modal">Batal</button>
+                    <button type="button" class="btn btn-primary" id="revEvCocokkan"><i class="ti ti-wand me-1"></i>Cocokkan ke kriteria</button>
+                    <button type="button" class="btn btn-danger" id="revEvTerapkan" hidden><i class="ti ti-check me-1"></i><span>Terapkan</span></button>
+                </div>
+            </div>
         </div>
     </div>
 </div>

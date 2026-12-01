@@ -97,6 +97,11 @@ Route::middleware(['auth', 'approved'])->group(function () {
         Route::post('/sipotret-draf/publikasi/{pub}/portal', [App\Http\Controllers\SipotretDrafController::class, 'portal'])->name('sipotret_draf.portal')->whereNumber('pub')->middleware('can:periksa');
         Route::post('/hasil/{hasil}/sipotret-draf', [App\Http\Controllers\SipotretDrafController::class, 'kirim'])->name('hasil.sipotret_draf')->middleware(['can:periksa', 'tugas']);
         Route::get('/sipotret-draf/{tr}/pdf', [App\Http\Controllers\SipotretDrafController::class, 'pdf'])  ->name('sipotret_draf.pdf')->whereNumber('tr')->middleware('can:periksa');
+        Route::post('/evaluasi-pusat/cocokkan', [App\Http\Controllers\EvaluasiPusatController::class, 'cocokkan'])->name('evaluasi_pusat.cocokkan')->middleware('can:periksa');
+        Route::post('/evaluasi-pusat/simpan', [App\Http\Controllers\EvaluasiPusatController::class, 'simpan'])->name('evaluasi_pusat.simpan')->middleware('can:periksa');
+        Route::patch('/sipotret/catatan/{id}',  [SipotretController::class, 'ubahCatatan'])->name('sipotret.catatan.ubah')->whereNumber('id')->middleware('can:periksa');
+        Route::delete('/sipotret/catatan/{id}', [SipotretController::class, 'hapusCatatan'])->name('sipotret.catatan.hapus')->whereNumber('id')->middleware('can:periksa');
+        Route::post('/sipotret/pindah-periode', [SipotretController::class, 'pindahPeriode'])->name('sipotret.pindah_periode')->middleware('can:periksa');
         Route::post('/sipotret/salin-sebelumnya', [SipotretController::class, 'salinSebelumnya'])->name('sipotret.salin')->middleware('can:periksa');
         Route::patch('/hasil/{hasil}/acuan-sipotret', [SipotretController::class, 'acuan'])->name('hasil.acuan_sipotret')->middleware(['can:periksa', 'tugas']);
         Route::delete('/riwayat',            [CheckerController::class, 'deleteSesiBulk'])->name('riwayat.delete-bulk')->middleware('can:periksa');

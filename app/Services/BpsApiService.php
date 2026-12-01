@@ -58,6 +58,12 @@ class BpsApiService
         ?int    $year    = null,
         ?string $keyword = null
     ): array {
+        $raw = $this->fetchUrl($this->urlList($domain, $page, $month, $year, $keyword));
+        return $this->parseList($raw);
+    }
+
+    private function urlList(string $domain, int $page, ?int $month, ?int $year, ?string $keyword): string
+    {
         $url  = "{$this->baseUrl}/api/list/model/publication/lang/ind";
         $url .= "/domain/{$domain}";
         $url .= "/key/{$this->apiKey}/";
@@ -66,9 +72,59 @@ class BpsApiService
         if ($year)     $url .= "year/{$year}/";
         if ($month)    $url .= "month/" . str_pad($month, 2, '0', STR_PAD_LEFT) . "/";
         if ($keyword)  $url .= "keyword/" . urlencode($keyword) . "/";
+        return $url;
+    }
 
-        $raw = $this->fetchUrl($url);
-        return $this->parseList($raw);
+    /**
+     * Semua halaman hasil pencarian (API BPS tidak bisa mengurutkan; dipakai untuk urut tanggal rilis di semua halaman).
+     * Halaman 2 dst. diambil paralel per $sekaligus permintaan (jaringan BPS kadang memutus koneksi ke webapi bila
+     * terlalu banyak sekaligus); halaman yang gagal dicoba ulang $ulang kali, yang tetap gagal dilaporkan di `gagal`.
+     *
+     * @return array{items: array, total: int, terpotong: bool, gagal: int[], status: string}
+     */
+    public function getAllPublications(string $domain, ?int $month = null, ?int $year = null, ?string $keyword = null,
+                                       int $maksHalaman = 30, int $sekaligus = 6, int $ulang = 2): array
+    {
+        $awal = $this->getPublications($domain, 1, $month, $year, $keyword);
+        if (($awal['status'] ?? '') !== 'OK' && empty($awal['items'])) {
+            return ['items' => [], 'total' => 0, 'terpotong' => false, 'gagal' => [], 'status' => $awal['status'] ?? 'error'];
+        }
+        $pages = (int) ($awal['pagination']['pages'] ?? 1);
+        $ambil = min($pages, $maksHalaman);
+        $perHalaman = [1 => $awal['items']];
+
+        $sisa = $ambil > 1 ? range(2, $ambil) : [];
+        for ($coba = 0; $sisa && $coba <= $ulang; $coba++) {
+            if ($coba > 0) usleep(700_000); // jeda sebelum mencoba ulang
+            $gagal = [];
+            foreach (array_chunk($sisa, $sekaligus) as $kelompok) {
+                $respon = Http::pool(fn($pool) => array_map(
+                    fn($p) => $pool->as((string) $p)->timeout(20)->connectTimeout(10)->get($this->urlList($domain, $p, $month, $year, $keyword)),
+                    $kelompok
+                ));
+                foreach ($kelompok as $p) {
+                    $r = $respon[(string) $p] ?? null;
+                    $data = $r instanceof \Illuminate\Http\Client\Response && $r->successful() ? $this->parseList($r->json() ?? []) : null;
+                    if ($data && ($data['status'] ?? '') === 'OK') $perHalaman[$p] = $data['items'];
+                    else $gagal[] = $p;
+                }
+            }
+            $sisa = $gagal;
+        }
+        if ($sisa) Log::warning('BPS API: halaman ' . implode(', ', $sisa) . " gagal diambil saat mengurutkan (domain {$domain})");
+
+        // satu publikasi bisa muncul di dua halaman bila daftar berubah selama diambil
+        ksort($perHalaman);
+        $unik = [];
+        foreach (array_merge(...array_values($perHalaman)) as $it) $unik[(string) ($it['pub_id'] ?? count($unik))] = $it;
+
+        return [
+            'items'     => array_values($unik),
+            'total'     => (int) ($awal['pagination']['total'] ?? count($unik)),
+            'terpotong' => $pages > $maksHalaman,
+            'gagal'     => array_values($sisa),
+            'status'    => 'OK',
+        ];
     }
 
     /**

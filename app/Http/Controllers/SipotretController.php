@@ -150,8 +150,15 @@ class SipotretController extends Controller
             'bulan'     => 'required|integer|between:1,12',
             'tahun'     => 'required|integer|between:2000,2100',
             'simpan'    => 'nullable|boolean',
+            // periode sumber pilihan petugas (detail publikasi); kosong = bulan tepat sebelum periode pemeriksaan
+            'dari_bulan' => 'nullable|required_with:dari_tahun|integer|between:1,12',
+            'dari_tahun' => 'nullable|required_with:dari_bulan|integer|between:2000,2100',
         ]);
         if ($error = $this->cekAktif()) return $error;
+        $dari = !empty($data['dari_bulan']) ? ['bulan' => (int) $data['dari_bulan'], 'tahun' => (int) $data['dari_tahun']] : null;
+        if ($dari && $dari['bulan'] === (int) $data['bulan'] && $dari['tahun'] === (int) $data['tahun']) {
+            return response()->json(['error' => 'Periode sumber dan tujuan sama.'], 422);
+        }
 
         $tugas = PenugasanPemeriksaan::untuk($data['pub_ids']);
         $boleh = $ditolak = [];
@@ -162,12 +169,93 @@ class SipotretController extends Controller
             else $boleh[] = $id;
         }
         try {
-            $laporan = $this->sipotret->salinSebelumnya($boleh, (int) $data['bulan'], (int) $data['tahun'], $request->boolean('simpan'));
+            $laporan = $this->sipotret->salinSebelumnya($boleh, (int) $data['bulan'], (int) $data['tahun'], $request->boolean('simpan'), $dari);
         } catch (\Throwable $e) {
             report($e);
             return response()->json(['error' => 'Gagal menulis/membaca SIPOTRET: ' . $e->getMessage()], 502);
         }
         return response()->json(['laporan' => array_merge($laporan, $ditolak)]);
+    }
+
+    // ── PATCH /checker/sipotret/catatan/{id} — ubah satu catatan Pasca Rilis (detail publikasi) ──
+    // body: { pub_id, keterangan, flag_level? } — level hanya berlaku untuk item lainnya (custom)
+    public function ubahCatatan(Request $request, int $id): JsonResponse
+    {
+        $data = $request->validate([
+            'pub_id'     => 'required|string|max:100',
+            'keterangan' => 'required|string|max:5000',
+            'flag_level' => ['nullable', \Illuminate\Validation\Rule::in(\App\Models\CatatanTambahan::FLAG_LEVELS)],
+        ], ['keterangan.required' => 'Keterangan tidak boleh kosong.']);
+        if ($error = $this->cekAktif() ?? $this->cekTugas($request, $data['pub_id'])) return $error;
+        try {
+            $this->sipotret->ubahCatatan($data['pub_id'], $id, trim($data['keterangan']), $data['flag_level'] ?? null);
+        } catch (\Illuminate\Database\QueryException $e) { // turunan RuntimeException: tangkap dulu (bukan "tidak ditemukan")
+            report($e);
+            return response()->json(['error' => 'Gagal menghubungi database SIPOTRET. Coba lagi atau hubungi admin.'], 502);
+        } catch (\RuntimeException $e) {
+            return response()->json(['error' => $e->getMessage()], 404);
+        } catch (\Throwable $e) {
+            report($e);
+            return response()->json(['error' => 'Gagal menulis ke SIPOTRET: ' . $e->getMessage()], 502);
+        }
+        \Log::info('SIPOTRET ubah catatan', ['id' => $id, 'pub_id' => $data['pub_id'], 'oleh' => $request->user()->name]);
+        return response()->json(['ok' => true]);
+    }
+
+    // ── DELETE /checker/sipotret/catatan/{id} — hapus satu catatan Pasca Rilis (detail publikasi) ──
+    public function hapusCatatan(Request $request, int $id): JsonResponse
+    {
+        $data = $request->validate(['pub_id' => 'required|string|max:100']);
+        if ($error = $this->cekAktif() ?? $this->cekTugas($request, $data['pub_id'])) return $error;
+        try {
+            $baris = $this->sipotret->hapusCatatan($data['pub_id'], $id);
+        } catch (\Illuminate\Database\QueryException $e) {
+            report($e);
+            return response()->json(['error' => 'Gagal menghubungi database SIPOTRET. Coba lagi atau hubungi admin.'], 502);
+        } catch (\RuntimeException $e) {
+            return response()->json(['error' => $e->getMessage()], 404);
+        } catch (\Throwable $e) {
+            report($e);
+            return response()->json(['error' => 'Gagal menulis ke SIPOTRET: ' . $e->getMessage()], 502);
+        }
+        // isi baris ikut dicatat supaya bisa dikembalikan bila salah hapus
+        \Log::warning('SIPOTRET hapus catatan', ['id' => $id, 'pub_id' => $data['pub_id'], 'baris' => (array) $baris, 'oleh' => $request->user()->name]);
+        return response()->json(['ok' => true]);
+    }
+
+    // ── POST /checker/sipotret/pindah-periode — pindahkan pemeriksaan ke bulan lain (salah pilih periode saat kirim) ──
+    // body: { pub_id, dari_bulan, dari_tahun, ke_bulan, ke_tahun, simpan? } — simpan kosong = pratinjau
+    public function pindahPeriode(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'pub_id'     => 'required|string|max:100',
+            'dari_bulan' => 'required|integer|between:1,12',
+            'dari_tahun' => 'required|integer|between:2000,2100',
+            'ke_bulan'   => 'required|integer|between:1,12',
+            'ke_tahun'   => 'required|integer|between:2000,2100',
+            'simpan'     => 'nullable|boolean',
+        ]);
+        if ($error = $this->cekAktif() ?? $this->cekTugas($request, $data['pub_id'])) return $error;
+        $dari = ['bulan' => (int) $data['dari_bulan'], 'tahun' => (int) $data['dari_tahun']];
+        $ke   = ['bulan' => (int) $data['ke_bulan'], 'tahun' => (int) $data['ke_tahun']];
+        try {
+            $r = $this->sipotret->pindahPeriode($data['pub_id'], $dari, $ke, $request->boolean('simpan'));
+        } catch (\Throwable $e) {
+            report($e);
+            return response()->json(['error' => 'Gagal membaca/menulis SIPOTRET. Coba lagi atau hubungi admin.'], 502);
+        }
+        if ($request->boolean('simpan') && $r['bisa']) {
+            \Log::warning('SIPOTRET pindah periode', ['pub_id' => $data['pub_id'], 'dari' => $dari, 'ke' => $ke, 'hasil' => $r, 'oleh' => $request->user()->name]);
+        }
+        return response()->json($r);
+    }
+
+    /** Publikasi yang ditugaskan ke pemeriksa lain tidak boleh diubah (admin selalu boleh). */
+    private function cekTugas(Request $request, string $pubId): ?JsonResponse
+    {
+        $t = PenugasanPemeriksaan::untuk([$pubId])[$pubId] ?? null;
+        return $t && !PenugasanPemeriksaan::boleh($request->user(), $pubId, $t)
+            ? response()->json(['error' => $t->pesanTolak()], 403) : null;
     }
 
     private function cekAktif(): ?JsonResponse

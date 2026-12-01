@@ -423,15 +423,19 @@ class SipotretService
      * Sama seperti "Dari History" di SIPOTRET: baris disalin apa adanya (item master / custom, level, keterangan).
      * Catatan yang sudah ada di periode pemeriksaan (item & keterangan sama) tidak didobel.
      *
-     * @param  string[] $pubIdApis
-     * @param  bool     $simpan false = pratinjau saja
+     * @param  string[]   $pubIdApis
+     * @param  bool       $simpan false = pratinjau saja
+     * @param  array|null $dari   periode sumber ['bulan' => …, 'tahun' => …] yang dipilih petugas (detail publikasi);
+     *                            null = bulan tepat sebelum periode pemeriksaan
      * @return array<int, array{pub_id:string, judul:?string, sumber:?array, tahap:?string, catatan:int, baru:int, sudah:int, bisa:bool, alasan:?string}>
      */
-    public function salinSebelumnya(array $pubIdApis, int $bulan, int $tahun, bool $simpan = false): array
+    public function salinSebelumnya(array $pubIdApis, int $bulan, int $tahun, bool $simpan = false, ?array $dari = null): array
     {
         $pubIdApis = array_values(array_unique(array_filter(array_map('strval', $pubIdApis))));
         if (!$pubIdApis) return [];
-        $lalu = \Illuminate\Support\Carbon::create($tahun, $bulan, 1)->subMonthNoOverflow();
+        $lalu = $dari ? \Illuminate\Support\Carbon::create((int) $dari['tahun'], (int) $dari['bulan'], 1)
+            : \Illuminate\Support\Carbon::create($tahun, $bulan, 1)->subMonthNoOverflow();
+        $namaSumber = $dari ? 'periode ' . $lalu->locale('id')->translatedFormat('F Y') : 'periode sebelumnya';
         $kolomRev = $this->kolomRev();
         $norm = fn($v) => mb_strtolower(trim(preg_replace('/\s+/u', ' ', (string) $v)));
         $kunci = fn($r) => ($r->item_periksa_id !== null ? 'm' . (int) $r->item_periksa_id : 'c' . $norm($this->namaCustom($r)))
@@ -471,9 +475,9 @@ class SipotretService
             $r['tahap'] = $src ? self::tahapRev($src->rev) : null;
             $r['catatan'] = $sumber->count();
             if (!$src || $sumber->isEmpty()) {
-                $r['alasan'] = 'Tidak ada catatan di periode sebelumnya';
+                $r['alasan'] = "Tidak ada catatan di {$namaSumber}";
             } elseif ($r['tahap'] === 'approve') {
-                $r['alasan'] = 'Perbaikan periode sebelumnya sudah di-approve';
+                $r['alasan'] = "Perbaikan {$namaSumber} sudah di-approve";
             }
             if ($r['alasan']) { $laporan[] = $r; continue; }
 
@@ -509,7 +513,7 @@ class SipotretService
             $r['baru'] = $salin->count();
             $r['bisa'] = $salin->isNotEmpty();
             if (!$r['bisa']) $r['alasan'] = $sumber->isEmpty()
-                ? 'Semua catatan bulan lalu sudah diputuskan Sesuai/Skip oleh pemeriksa'
+                ? "Semua catatan {$namaSumber} sudah diputuskan Sesuai/Skip oleh pemeriksa"
                 : 'Semua catatan sudah ada di periode pemeriksaan';
 
             if ($simpan && $r['bisa']) {
@@ -884,6 +888,9 @@ class SipotretService
             $kode = $c->item_periksa_id !== null ? ($kodeUntuk($c->item_periksa_id)[0] ?? null) : null;
             $k    = $kode ? $kriteria[$kode] : null;
             return [
+                'id'         => (int) $c->id,               // baris pasca_rilis_catatan (edit/hapus dari detail publikasi)
+                'custom'     => $c->item_periksa_id === null, // item lainnya: level bisa diubah; item master: level dari master
+                'flag'       => $c->item_flag_level ?? null,
                 'catatan'    => (string) ($c->catatan ?: $c->item_periksa_custom),
                 'keterangan' => (string) $c->item_keterangan,
                 'kode'       => $kode,
@@ -1010,17 +1017,133 @@ class SipotretService
         $catatan = $this->db()->table('pasca_rilis_catatan')
             ->whereIn('rilis_id', $history->pluck('id'))
             ->orderBy('id')
-            ->get(['id', 'rilis_id', 'item_periksa_id', 'item_periksa_custom', 'catatan', 'item_keterangan'])
+            ->get(['id', 'rilis_id', 'item_periksa_id', 'item_periksa_custom', 'item_flag_level', 'catatan', 'item_keterangan'])
             ->groupBy('rilis_id');
         $susun = $this->penyusunCatatan();
 
         return $history->map(fn($h) => [
+            'history_id' => (int) $h->id,
             'bulan'   => (int) $h->bulan,
             'tahun'   => (int) $h->tahun,
             // tanpa catatan = tidak ada temuan pada periode itu
             'tahap'   => isset($catatan[$h->id]) ? self::tahapRev($h->rev) : 'bersih',
             'catatan' => $susun($catatan[$h->id] ?? collect()),
         ])->values()->all();
+    }
+
+    /**
+     * Ubah satu catatan Pasca Rilis (detail publikasi): keterangan; level hanya untuk item lainnya (custom) — level item
+     * master mengikuti master SIPOTRET. Baris harus milik publikasi $pubIdApi.
+     *
+     * @throws \RuntimeException
+     */
+    public function ubahCatatan(string $pubIdApi, int $id, string $keterangan, ?string $flag): void
+    {
+        $baris = $this->barisCatatanPublikasi($pubIdApi, $id);
+        $this->db()->table('pasca_rilis_catatan')->where('id', $id)->update(
+            ['item_keterangan' => $keterangan] + ($baris->item_periksa_id === null ? ['item_flag_level' => $flag] : [])
+        );
+    }
+
+    /** Hapus satu catatan Pasca Rilis milik publikasi $pubIdApi. @throws \RuntimeException */
+    public function hapusCatatan(string $pubIdApi, int $id): object
+    {
+        $baris = $this->barisCatatanPublikasi($pubIdApi, $id);
+        $this->db()->table('pasca_rilis_catatan')->where('id', $id)->delete();
+        return $baris;
+    }
+
+    /**
+     * Pindahkan pemeriksaan satu publikasi dari periode yang salah pilih ke periode lain (detail publikasi).
+     * - Periode tujuan belum ada → bulan/tahun periode itu diganti (id tetap; catatan, status & file perbaikan ikut).
+     * - Periode tujuan sudah ada → catatan digabung ke tujuan (yang sama persis tidak didobel), periode asal dihapus;
+     *   ditolak bila periode asal sudah punya status / file perbaikan (bereskan di SIPOTRET).
+     * Hasil pemeriksaan pubchecker yang tercatat ke periode asal ikut dipindah. $simpan = false: pratinjau saja.
+     *
+     * @return array{aksi: string, catatan: int, pindah: int, dobel: int, bisa: bool, alasan: ?string}
+     */
+    public function pindahPeriode(string $pubIdApi, array $dari, array $ke, bool $simpan = false): array
+    {
+        $r = ['aksi' => 'ubah', 'catatan' => 0, 'pindah' => 0, 'dobel' => 0, 'bisa' => false, 'alasan' => null];
+        if ($dari == $ke) { $r['alasan'] = 'Periode asal dan tujuan sama.'; return $r; }
+
+        $pasca = $this->db()->table('pasca_rilis')->where('pub_id_api', $pubIdApi)->orderBy('id')->first();
+        if (!$pasca) { $r['alasan'] = 'Publikasi belum ada di Pasca Rilis SIPOTRET.'; return $r; }
+        $schema = $this->db()->getSchemaBuilder();
+        $periode = fn($p) => $this->db()->table('pasca_rilis_history')
+            ->where(['pasca_id' => $pasca->id, 'bulan' => $p['bulan'], 'tahun' => $p['tahun']])->first();
+        $asal = $periode($dari);
+        if (!$asal) { $r['alasan'] = 'Periode asal tidak ditemukan di SIPOTRET.'; return $r; }
+        $tujuan = $periode($ke);
+
+        $norm = fn($v) => mb_strtolower(trim(preg_replace('/\s+/u', ' ', (string) $v)));
+        $kunci = fn($c) => ($c->item_periksa_id !== null ? 'm' . (int) $c->item_periksa_id : 'c' . $norm($this->namaCustom($c))) . "\x00" . $norm($c->item_keterangan);
+        $baris = fn($historyId) => $this->db()->table('pasca_rilis_catatan')->where('rilis_id', $historyId)->orderBy('id')
+            ->get(['id', 'item_periksa_id', 'item_periksa_custom', 'catatan', 'item_keterangan']);
+        $catatanAsal = $baris($asal->id);
+        $r['catatan'] = $catatanAsal->count();
+
+        if (!$tujuan) {
+            $r['pindah'] = $r['catatan'];
+            $r['bisa'] = true;
+        } else {
+            $r['aksi'] = 'gabung';
+            $perbaikan = array_filter([
+                $schema->hasColumn('pasca_rilis_history', 'pub_file_rev_status') ? $asal->pub_file_rev_status ?? null : null,
+                $schema->hasColumn('pasca_rilis_history', 'pub_file_rev') ? trim((string) ($asal->pub_file_rev ?? '')) : null,
+            ]);
+            if ($perbaikan) {
+                $r['alasan'] = 'Periode tujuan sudah ada dan periode asal sudah punya file / status perbaikan, jadi tidak bisa digabung otomatis. Bereskan di SIPOTRET.';
+                return $r;
+            }
+            $ada = $baris($tujuan->id)->map($kunci)->flip();
+            $dobel = $catatanAsal->filter(fn($c) => $ada->has($kunci($c)));
+            $r['dobel'] = $dobel->count();
+            $r['pindah'] = $r['catatan'] - $r['dobel'];
+            $r['bisa'] = true;
+        }
+        if (!$simpan || !$r['bisa']) return $r;
+
+        $now = now()->format('Y-m-d H:i:s');
+        $waktu = $schema->hasColumn('pasca_rilis_history', 'updated_at') ? ['updated_at' => $now] : [];
+        $this->db()->transaction(function () use ($r, $asal, $tujuan, $ke, $catatanAsal, $kunci, $baris, $waktu) {
+            if ($r['aksi'] === 'ubah') {
+                $this->db()->table('pasca_rilis_history')->where('id', $asal->id)
+                    ->update(['bulan' => $ke['bulan'], 'tahun' => $ke['tahun']] + $waktu);
+                return;
+            }
+            $ada = $baris($tujuan->id)->map($kunci)->flip();
+            [$dobel, $pindah] = $catatanAsal->partition(fn($c) => $ada->has($kunci($c)));
+            if ($pindah->isNotEmpty()) {
+                $this->db()->table('pasca_rilis_catatan')->whereIn('id', $pindah->pluck('id'))->update(['rilis_id' => $tujuan->id]);
+            }
+            if ($dobel->isNotEmpty()) {
+                $this->db()->table('pasca_rilis_catatan')->whereIn('id', $dobel->pluck('id'))->delete();
+            }
+            $this->db()->table('pasca_rilis_history')->where('id', $asal->id)->delete();
+            if ($waktu) $this->db()->table('pasca_rilis_history')->where('id', $tujuan->id)->update($waktu);
+        });
+
+        // pubchecker: hasil yang dikirim ke / ditujukan untuk periode asal ikut pindah
+        if ($r['aksi'] === 'gabung') {
+            HasilPemeriksaan::where('sipotret_history_id', $asal->id)->update(['sipotret_history_id' => $tujuan->id]);
+        }
+        if (HasilPemeriksaan::punyaKolomPeriode()) {
+            HasilPemeriksaan::where('pub_id_api', $pubIdApi)->where(['periode_bulan' => $dari['bulan'], 'periode_tahun' => $dari['tahun']])
+                ->update(['periode_bulan' => $ke['bulan'], 'periode_tahun' => $ke['tahun']]);
+        }
+        return $r;
+    }
+
+    private function barisCatatanPublikasi(string $pubIdApi, int $id): object
+    {
+        $baris = $this->db()->table('pasca_rilis_catatan as c')
+            ->join('pasca_rilis_history as h', 'h.id', '=', 'c.rilis_id')
+            ->join('pasca_rilis as p', 'p.id', '=', 'h.pasca_id')
+            ->where('c.id', $id)->where('p.pub_id_api', $pubIdApi)
+            ->first(['c.id', 'c.item_periksa_id', 'c.item_periksa_custom', 'c.catatan', 'c.item_keterangan', 'c.item_flag_level', 'h.bulan', 'h.tahun']);
+        if (!$baris) throw new \RuntimeException('Catatan tidak ditemukan di SIPOTRET (mungkin sudah dihapus / diubah dari SIPOTRET).');
+        return $baris;
     }
 
     /**

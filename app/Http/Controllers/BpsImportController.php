@@ -81,6 +81,8 @@ class BpsImportController extends Controller
             'year'    => 'nullable|integer|min:2000|max:2099',
             'month'   => 'nullable|integer|min:1|max:12',
             'page'    => 'nullable|integer|min:1',
+            // urutan tanggal rilis: API BPS tidak bisa mengurutkan, jadi semua halaman diambil lalu diurutkan di sini
+            'sort'    => 'nullable|in:rilis_desc,rilis_asc',
         ]);
 
         if (empty(config('services.bps_api.key', ''))) {
@@ -89,13 +91,15 @@ class BpsImportController extends Controller
             ], 422);
         }
 
-        $result = $this->bps->getPublications(
-            domain : $request->input('domain'),
-            page   : (int) $request->input('page', 1),
-            month  : $request->input('month')   ? (int) $request->input('month')   : null,
-            year   : $request->input('year')    ? (int) $request->input('year')    : null,
-            keyword: $request->input('keyword') ?: null,
-        );
+        $args = [
+            'domain'  => $request->input('domain'),
+            'month'   => $request->input('month')   ? (int) $request->input('month')   : null,
+            'year'    => $request->input('year')    ? (int) $request->input('year')    : null,
+            'keyword' => $request->input('keyword') ?: null,
+        ];
+        $result = $request->filled('sort')
+            ? $this->hasilUrut($args, $request->input('sort'), (int) $request->input('page', 1))
+            : $this->bps->getPublications(...$args + ['page' => (int) $request->input('page', 1)]);
 
         if (empty($result['items']) && ($result['status'] ?? '') !== 'OK') {
             return response()->json([
@@ -115,6 +119,38 @@ class BpsImportController extends Controller
             'meta'  => $result['pagination'],
             'items' => $items,
         ]);
+    }
+
+    /**
+     * Hasil pencarian diurutkan tanggal rilis di SEMUA halaman (bukan per halaman API), lalu dipotong per 10 seperti API.
+     * Daftar lengkap disimpan 10 menit supaya pindah halaman tidak mengambil ulang semua halaman dari API BPS.
+     */
+    private function hasilUrut(array $args, string $sort, int $page): array
+    {
+        $kunci = 'bps_import.urut.' . md5(json_encode($args));
+        $semua = Cache::get($kunci);
+        if (!$semua) {
+            $semua = $this->bps->getAllPublications(...$args);
+            // daftar yang tidak lengkap (ada halaman gagal) tidak disimpan: pencarian berikutnya mencoba lagi
+            if (($semua['status'] ?? '') === 'OK' && empty($semua['gagal'])) Cache::put($kunci, $semua, now()->addMinutes(10));
+        }
+        if (($semua['status'] ?? '') !== 'OK') return ['items' => [], 'pagination' => [], 'status' => $semua['status'] ?? 'error'];
+
+        $items = $semua['items'];
+        $tgl = fn($p) => (string) ($p['rl_date'] ?? '');
+        // tanpa tanggal rilis selalu di akhir
+        usort($items, fn($a, $b) => ($tgl($a) === '') <=> ($tgl($b) === '')
+            ?: ($sort === 'rilis_asc' ? strcmp($tgl($a), $tgl($b)) : strcmp($tgl($b), $tgl($a))));
+
+        $per = 10;
+        $pages = max(1, (int) ceil(count($items) / $per));
+        $page = min(max(1, $page), $pages);
+        return [
+            'status'     => 'OK',
+            'items'      => array_slice($items, ($page - 1) * $per, $per),
+            'pagination' => ['page' => $page, 'pages' => $pages, 'per_page' => $per, 'total' => count($items),
+                'terpotong' => $semua['terpotong'], 'total_api' => $semua['total'], 'gagal' => $semua['gagal'] ?? []],
+        ];
     }
 
     // ── POST /checker/bps-import/run ─────────────────────────

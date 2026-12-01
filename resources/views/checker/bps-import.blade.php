@@ -82,6 +82,13 @@ BPS_DOMAIN=6300</pre>
                         <option value="{{ $m }}">{{ \Carbon\Carbon::create()->month($m)->translatedFormat('F') }}</option>
                     @endfor
                 </select>
+                {{-- API BPS mengurutkan sendiri (pencarian kata kunci: menurut kecocokan); tanggal rilis diurutkan server di semua halaman --}}
+                <select id="searchSort" class="form-select form-select-sm" style="width:auto;" title="Urutan"
+                        onchange="if (document.getElementById('searchSection').style.display !== 'none') doSearch(1)">
+                    <option value="">Urutan bawaan API</option>
+                    <option value="rilis_desc">Rilis terbaru dulu</option>
+                    <option value="rilis_asc">Rilis terlama dulu</option>
+                </select>
                 <button class="btn btn-primary btn-sm" onclick="doSearch(1)" id="btnSearch" {{ !$configured ? 'disabled' : '' }}>
                     <i class="ti ti-search"></i>
                 </button>
@@ -162,6 +169,11 @@ BPS_DOMAIN=6300</pre>
         {{-- Tinjauan per kategori, tab per publikasi --}}
         @include('checker.partials.review-panel')
 
+        {{-- Tempel evaluasi pusat langsung dari daftar, tanpa meninjau PDF --}}
+        @can('periksa')
+            @include('checker.partials.evaluasi-pusat-modal')
+        @endcan
+
     </div>
 </div>
 
@@ -173,8 +185,10 @@ BPS_DOMAIN=6300</pre>
 <script src="{{ asset('js/penugasan.js') }}?v={{ filemtime(public_path('js/penugasan.js')) }}"></script>
 <script src="{{ asset('js/pdf-extract.js') }}?v={{ filemtime(public_path('js/pdf-extract.js')) }}"></script>
 <script src="{{ asset('js/batch-check.js') }}?v={{ filemtime(public_path('js/batch-check.js')) }}"></script>
+<script src="{{ asset('js/evaluasi-pusat.js') }}?v={{ filemtime(public_path('js/evaluasi-pusat.js')) }}"></script>
 <script>
 const CSRF      = document.querySelector('meta[name=csrf-token]')?.content ?? '';
+EvaluasiPusat.init({ csrf: CSRF });
 const CAN_PERIKSA = @json(Gate::allows('periksa')); // role 'user': hanya melihat
 const MAX_PUBS  = 10; // batas publikasi per pemeriksaan (sama dengan Upload Manual)
 const ADMIN_TUGAS = @json((bool) $pemeriksa); // admin: bisa menugaskan publikasi ke pemeriksa
@@ -282,6 +296,7 @@ async function doSearch(page = 1) {
         keyword: document.getElementById('searchKeyword').value || null,
         year:    document.getElementById('searchYear').value    || null,
         month:   document.getElementById('searchMonth').value   || null,
+        sort:    document.getElementById('searchSort').value    || null,
         page,
         _token: CSRF,
     };
@@ -299,6 +314,10 @@ async function doSearch(page = 1) {
         // domain pencarian diingat per item (pilihan bisa lintas halaman/domain)
         searchItems = (data.items ?? []).map(p => ({ ...p, _domain: body.domain }));
         renderSearchResults(data.meta, searchItems);
+        // urut tanggal rilis: halaman API yang tetap gagal setelah dicoba ulang → daftar belum lengkap
+        const gagal = data.meta?.gagal || [];
+        if (gagal.length) showAlert('warning', `Urutan belum lengkap: ${gagal.length} halaman dari API BPS gagal dimuat `
+            + `(sekitar ${gagal.length * 10} publikasi tidak ikut). Klik cari lagi untuk mencoba ulang.`);
     } catch(e) {
         showAlert('danger', 'Pencarian gagal: ' + e.message);
     } finally {
@@ -311,7 +330,9 @@ function renderSearchResults(meta, items) {
     document.getElementById('searchSection').style.display = 'block';
     document.getElementById('searchTotal').textContent = meta.total ?? items.length;
     document.getElementById('searchMeta').textContent =
-        `Hal. ${meta.page ?? 1} / ${meta.pages ?? 1} (${meta.per_page ?? 10} per halaman)`;
+        `Hal. ${meta.page ?? 1} / ${meta.pages ?? 1} (${meta.per_page ?? 10} per halaman)`
+        + (meta.terpotong ? ` · diurutkan dari ${meta.total} publikasi pertama (total ${meta.total_api}), persempit pencarian` : '')
+        + (meta.gagal?.length ? ` · ⚠ ${meta.gagal.length} halaman API gagal dimuat, urutan belum lengkap` : '');
 
     const box = document.getElementById('searchResults');
 
@@ -366,6 +387,14 @@ function renderSearchResults(meta, items) {
                 <i class="ti ti-${CAN_PERIKSA ? 'rosette-discount-check' : 'eye'}"></i>
                 <span class="d-none d-md-inline ms-1">${CAN_PERIKSA ? 'Buka &amp; Periksa' : 'Lihat Detail'}</span>
             </a>
+            ${CAN_PERIKSA && pub.has_pdf && Penugasan.boleh(pub.tugas)
+                ? `<button type="button" class="btn btn-outline-orange btn-sm" onclick="event.stopPropagation(); EvaluasiPusat.buka(searchItems[${i}])"
+                        title="Tempel catatan evaluasi BPS pusat langsung, tanpa meninjau PDF">
+                    <i class="ti ti-clipboard-text"></i>
+                    <span class="d-none d-md-inline ms-1">Tempel evaluasi</span>
+                </button>`
+                : ''
+            }
             ${pub.has_pdf
                 ? `<a href="${esc(unduhUrl(pub))}" download class="btn btn-outline-success btn-sm" onclick="event.stopPropagation()" title="Download PDF">
                     <i class="ti ti-download"></i>

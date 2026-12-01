@@ -1351,7 +1351,7 @@ class SipotretDrafService
     {
         $pub = $this->db()->table('publikasi')->where('pub_id', $pubId)->first(['pub_id', 'pub_judul', 'us_id', 'pub_rilis', 'pub_file_berkas']);
         if (!$pub) throw new \RuntimeException('Publikasi tidak ditemukan di SIPOTRET.');
-        if ((int) $pub->pub_rilis === 1) throw new \RuntimeException('Publikasi sudah rilis; batalkan rilis dulu bila perlu upload draf baru.');
+        // publikasi yang sudah final / rilis tetap boleh diupload admin (mis. ralat setelah rilis); status rilis tidak diubah
 
         $path   = $this->simpanBerkas($pub, $file, 'sm'); // file disimpan dulu (di luar transaksi DB)
         $schema = $this->db()->getSchemaBuilder();
